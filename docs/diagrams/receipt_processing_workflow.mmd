@@ -1,0 +1,42 @@
+flowchart TD
+    Start(["Authenticated User Uploads File (POST /api/v1/receipts/upload)"]) --> SizeCheck{"Size <= 15 MB & Non-Empty?"}
+    SizeCheck -->|"No"| Err413["Reject Upload (HTTP 413 / 422)"]
+    SizeCheck -->|"Yes"| MagicCheck{"Magic Bytes Match JPEG, PNG, or PDF?"}
+    MagicCheck -->|"No"| Err415["Reject Spoofed / Unsupported File (HTTP 415)"]
+    MagicCheck -->|"Yes"| DeepCheck{"Image <= 10000x10000 (<=50MP) or Unencrypted PDF <= 10 Pages?"}
+    DeepCheck -->|"No / Corrupt"| Err422["Reject Malformed Document (HTTP 422)"]
+    DeepCheck -->|"Valid"| PersistFile["Compute SHA-256 & 64-bit dHash\nStore in Managed Volume (<receipt_uuid>/<uuid>.<ext>)\nCreate Receipt (status = uploaded)"]
+
+    PersistFile --> TriggerOCR["Trigger OCR Processing (POST /api/v1/receipts/{id}/process)"]
+    TriggerOCR --> OpenCV["OpenCV ImagePreprocessor\n(PDF Rasterize -> Orientation -> Resize -> Grayscale -> Denoise -> CLAHE -> Threshold -> Deskew)"]
+    OpenCV -->|"Preprocessing Failure"| SafeFallbackImg["Fallback to Normalized Original Image"]
+    OpenCV -->|"Success"| RunTesseract["Tesseract 5 OCR (image_to_data)\nExtract Word Bounding Boxes, Token Confidences & Composite Line Breaks"]
+    SafeFallbackImg --> RunTesseract
+    RunTesseract --> SaveOCR["Persist OCRResultModel\nUpdate Receipt Status (completed or needs_review if conf < 50% / 0 words)"]
+
+    SaveOCR --> TriggerExtract["Trigger Structured Extraction (POST /api/v1/receipts/{id}/extract)"]
+    TriggerExtract --> CheckProvider{"OpenAIExtractor Configured & Available?"}
+    CheckProvider -->|"Yes"| CallLLM["Invoke OpenAI-Compatible API with OCR Text & Bounding Boxes"]
+    CallLLM -->|"API Success & Valid Schema"| RunValidation
+    CallLLM -->|"Timeout / Error / Unconfigured"| FallbackParser["Execute Deterministic RuleBasedExtractor Fallback (is_fallback = true)"]
+    CheckProvider -->|"No (Offline / Auto)"| FallbackParser
+    FallbackParser --> RunValidation["FinancialValidator (Decimal Precision)\nCheck Subtotal + Tax - Discount + Tip == Total (+/- 0.02)\nCheck Sum(Line Items) == Subtotal"]
+
+    RunValidation --> EvalConf["ConfidenceEvaluator\nCombine OCR Conf (35%) + Completeness (35%) + Math Consistency (30%)\nApply 0.85x Multiplier if Fallback"]
+    EvalConf --> RouteStatus{"Validation Valid AND Confidence >= 0.70?"}
+    RouteStatus -->|"Yes"| StatusCompleted["Persist ReceiptExtraction (status = completed)"]
+    RouteStatus -->|"No"| StatusNeedsReview["Persist ReceiptExtraction (status = needs_review)"]
+
+    StatusCompleted --> HumanReview["Human Review Dashboard (GET /api/v1/receipts/{id}/review)\nInspect File, Fields, Discrepancies & Tenant-Scoped Duplicates"]
+    StatusNeedsReview --> HumanReview
+
+    HumanReview --> UserAction{"Reviewer Action"}
+    UserAction -->|"Edit Fields (PUT /correct)"| SaveCorrection["Create Versioned ReceiptCorrection (v1, v2, ...)\nAppend Immutable Field-Level ReceiptAuditLog\nRe-run FinancialValidator"]
+    SaveCorrection --> HumanReview
+    UserAction -->|"Reject (POST /reject)"| StatusRejected["Transition Receipt (status = rejected)\nRecord Mandatory Reason in ReceiptAuditLog\nExclude from Approved Spending Analytics"]
+    UserAction -->|"Approve (POST /approve)"| ApprovalGate{"Arithmetic Valid AND Total > 0.00?"}
+    ApprovalGate -->|"No (Unresolved Discrepancy)"| BlockApprove["Block Approval (HTTP 422 ProcessingError)"]
+    BlockApprove --> HumanReview
+    ApprovalGate -->|"Yes"| StatusApproved["Transition Receipt (status = approved)\nAppend APPROVE Entry to ReceiptAuditLog"]
+
+    StatusApproved --> AnalyticsAndExports["Included in Multi-Currency SQL Analytics (/api/v1/analytics/*)\nand Formula-Sanitized CSV/JSON Exports (/api/v1/exports/*)"]

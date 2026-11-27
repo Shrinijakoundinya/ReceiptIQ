@@ -1,0 +1,162 @@
+erDiagram
+    users ||--o{ receipts : "owns (user_id)"
+    users ||--o{ receipt_corrections : "authors (user_id)"
+    users ||--o{ receipt_audit_logs : "performs (user_id)"
+    expense_categories ||--o{ receipts : "classifies (category_id)"
+    receipts ||--o{ receipt_files : "has files (receipt_id)"
+    receipts ||--o{ line_items : "contains items (receipt_id)"
+    receipts ||--o{ processing_jobs : "tracks jobs (receipt_id)"
+    receipts ||--o| ocr_results : "has 1:1 OCR (receipt_id)"
+    receipts ||--o| receipt_extractions : "has 1:1 extraction (receipt_id)"
+    receipts ||--o{ receipt_corrections : "has versioned edits (receipt_id)"
+    receipts ||--o{ receipt_audit_logs : "records audit trail (receipt_id)"
+
+    users {
+        UUID id PK
+        VARCHAR(255) email UK
+        VARCHAR(255) hashed_password
+        VARCHAR(255) full_name
+        BOOLEAN is_active
+        BOOLEAN is_superuser
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    expense_categories {
+        UUID id PK
+        VARCHAR(100) name UK
+        VARCHAR(100) slug UK
+        VARCHAR(255) description
+        VARCHAR(20) color
+        VARCHAR(50) icon
+        BOOLEAN is_system
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    receipts {
+        UUID id PK
+        UUID user_id FK
+        UUID category_id FK
+        VARCHAR(255) merchant_name
+        VARCHAR(500) merchant_address
+        DATE transaction_date
+        TIME transaction_time
+        VARCHAR(3) currency
+        NUMERIC(12_2) subtotal
+        NUMERIC(12_2) tax
+        NUMERIC(12_2) tip
+        NUMERIC(12_2) discount
+        NUMERIC(12_2) total_amount
+        ENUM status
+        NUMERIC(5_4) confidence_score
+        VARCHAR(100) category
+        TEXT raw_ocr_text
+        JSONB validation_notes
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    receipt_files {
+        UUID id PK
+        UUID receipt_id FK
+        VARCHAR(1024) storage_path
+        VARCHAR(255) original_filename
+        VARCHAR(100) mime_type
+        INTEGER file_size_bytes
+        VARCHAR(64) file_hash_sha256
+        VARCHAR(64) perceptual_hash
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    ocr_results {
+        UUID id PK
+        UUID receipt_id FK_UK
+        VARCHAR(50) engine_name
+        VARCHAR(20) language
+        INTEGER word_count
+        NUMERIC(5_2) average_confidence
+        INTEGER duration_ms
+        TEXT full_text
+        JSONB words_json
+        JSONB metadata_json
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    receipt_extractions {
+        UUID id PK
+        UUID receipt_id FK_UK
+        VARCHAR(64) extractor_name
+        BOOLEAN is_fallback
+        JSONB merchant_data
+        JSONB transaction_data
+        JSONB financial_data
+        JSONB line_items_data
+        JSONB validation_results
+        NUMERIC(5_4) overall_confidence
+        TEXT raw_response
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    receipt_corrections {
+        UUID id PK
+        UUID receipt_id FK
+        UUID user_id FK
+        INTEGER version
+        VARCHAR(255) merchant_name
+        VARCHAR(500) merchant_address
+        DATE transaction_date
+        VARCHAR(3) currency
+        VARCHAR(100) receipt_number
+        VARCHAR(50) payment_method
+        NUMERIC(12_2) subtotal
+        NUMERIC(12_2) tax
+        NUMERIC(12_2) discount
+        NUMERIC(12_2) tip
+        NUMERIC(12_2) total
+        JSONB line_items_data
+        JSONB changed_fields
+        JSONB validation_results
+        TEXT notes
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    receipt_audit_logs {
+        UUID id PK
+        UUID receipt_id FK
+        UUID user_id FK
+        VARCHAR(50) action
+        VARCHAR(100) field_name
+        TEXT old_value
+        TEXT new_value
+        TEXT notes
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    line_items {
+        UUID id PK
+        UUID receipt_id FK
+        VARCHAR(255) item_name
+        NUMERIC(10_3) quantity
+        NUMERIC(12_2) unit_price
+        NUMERIC(12_2) item_total
+        NUMERIC(5_4) confidence_score
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    processing_jobs {
+        UUID id PK
+        UUID receipt_id FK
+        ENUM status
+        TEXT error_message
+        INTEGER duration_ms
+        JSONB metadata_json
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }

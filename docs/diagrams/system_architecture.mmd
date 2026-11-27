@@ -1,0 +1,69 @@
+flowchart TB
+    subgraph Frontend["React 18 + TypeScript + Vite SPA (Port 5173)"]
+        AuthUI["AuthView (Login / Register)"]
+        AuthCtx["AuthContext (JWT Bearer + HttpOnly Cookie)"]
+        DashUI["AnalyticsDashboard (KPIs, Multi-Currency Charts, Exports)"]
+        LedgerUI["ReceiptHistory (Paginated Ledger, Search & Upload)"]
+        ReviewUI["ReceiptImageViewer + ReceiptReviewForm (Split-Screen Review & Audit)"]
+    end
+
+    subgraph Backend["FastAPI Backend + SecurityHardeningMiddleware (Port 8001)"]
+        RouterAuth["/api/v1/auth (Register, Login, Me, Logout + Sliding-Window Rate Limiter)"]
+        Deps["get_current_user Dependency (HS256 JWT Verification & Active User Check)"]
+        RouterReceipts["/api/v1/receipts (Upload, Process, Extract, Review, Correct, Approve, Reject)"]
+        RouterCategories["/api/v1/categories (System Expense Taxonomy)"]
+        RouterAnalytics["/api/v1/analytics (Overview, Monthly, Categories, Merchants, Recent, Trends)"]
+        RouterExports["/api/v1/exports (receipts.csv, receipts.json, summary.csv)"]
+        RouterHealth["/api/v1/health & /api/v1/ready (Liveness & Readiness Probes)"]
+    end
+
+    subgraph CoreServices["Domain & Processing Services"]
+        StorageSvc["StorageService (Magic-Byte Check, 50MP Bomb Guard, SHA-256, 64-bit dHash)"]
+        Preproc["OpenCV ImagePreprocessor (pypdfium2, Resize, Grayscale, Denoise, CLAHE, Deskew)"]
+        OCREngine["OCREngine (Tesseract 5 image_to_data / MockOCREngine)"]
+        ExtractorFactory["Extractor Engine (OpenAIExtractor Primary + RuleBasedExtractor Fallback)"]
+        Validator["FinancialValidator (Decimal Arithmetic) + ConfidenceEvaluator (Heuristic Score)"]
+        ReviewSvc["ReviewService (Versioned Corrections, Approval Gate, Immutable Audit Trail)"]
+        DupSvc["DuplicateDetectionService (Tenant-Scoped SHA-256, dHash & Metadata Scan)"]
+        AnalyticsSvc["AnalyticsService (PostgreSQL DISTINCT ON Latest-Correction CTEs)"]
+        ExportSvc["ExportService (CSV Formula-Injection Sanitizer & JSON Serializer)"]
+    end
+
+    subgraph Persistence["Storage & Persistence Layer"]
+        Postgres[("PostgreSQL 16 (NUMERIC(12,2) Financial Tables)")]
+        FileVol[("Managed Receipt Volume (/app/storage/receipts/<receipt_uuid>/)")]
+    end
+
+    AuthUI --> AuthCtx
+    DashUI --> AuthCtx
+    LedgerUI --> AuthCtx
+    ReviewUI --> AuthCtx
+
+    AuthCtx -->|"POST /api/v1/auth/*"| RouterAuth
+    AuthCtx -->|"Authenticated REST Calls"| Deps
+
+    Deps --> RouterReceipts
+    Deps --> RouterCategories
+    Deps --> RouterAnalytics
+    Deps --> RouterExports
+
+    RouterAuth --> Postgres
+    RouterReceipts --> StorageSvc
+    RouterReceipts --> Preproc
+    Preproc --> OCREngine
+    RouterReceipts --> ExtractorFactory
+    ExtractorFactory --> Validator
+    RouterReceipts --> ReviewSvc
+    ReviewSvc --> DupSvc
+    RouterAnalytics --> AnalyticsSvc
+    RouterExports --> ExportSvc
+    RouterHealth --> Postgres
+
+    StorageSvc --> FileVol
+    StorageSvc --> Postgres
+    OCREngine --> Postgres
+    Validator --> Postgres
+    ReviewSvc --> Postgres
+    DupSvc --> Postgres
+    AnalyticsSvc --> Postgres
+    ExportSvc --> Postgres

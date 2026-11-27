@@ -1,0 +1,39 @@
+sequenceDiagram
+    autonumber
+    actor UserA as Tenant A (Authenticated)
+    actor UserB as Tenant B (Other Tenant)
+    participant API as FastAPI Router (/api/v1/*)
+    participant Deps as get_current_user (app/api/deps.py)
+    participant Svc as Domain Services (Receipts / Review / Duplicates / Analytics / Exports)
+    participant DB as PostgreSQL 16
+
+    UserA->>API: POST /api/v1/auth/login (email, password)
+    API->>DB: SELECT User WHERE email = ...
+    API->>API: bcrypt.checkpw(password, hashed_password)
+    API-->>UserA: 200 OK (HS256 JWT sub=UUID_A + HttpOnly Cookie)
+
+    UserA->>API: Request Protected Resource (Bearer JWT_A)
+    API->>Deps: Resolve current_user
+    Deps->>Deps: jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
+    Deps->>DB: SELECT User WHERE id = UUID_A
+    DB-->>Deps: UserA (is_active = True)
+    Deps-->>API: current_user = UserA
+
+    API->>Svc: Execute Operation(receipt_id, user_id=UUID_A)
+    Svc->>DB: SELECT / UPDATE WHERE Receipt.id = receipt_id AND Receipt.user_id = UUID_A
+    DB-->>Svc: Scoped Tenant A Records Only
+    Svc-->>UserA: 200 OK (Tenant A Data)
+
+    Note over UserB,DB: Cross-Tenant Access Attempt & Duplicate Oracle Prevention
+    UserB->>API: GET /api/v1/receipts/{Receipt_A_ID} (Bearer JWT_B)
+    API->>Deps: Resolve current_user -> UserB (UUID_B)
+    API->>Svc: Fetch Receipt(id=Receipt_A_ID, user_id=UUID_B)
+    Svc->>DB: SELECT Receipt WHERE id = Receipt_A_ID AND user_id = UUID_B
+    DB-->>Svc: None (0 rows)
+    Svc-->>UserB: 404 Not Found (Zero Existence or Metadata Leakage)
+
+    UserB->>API: Upload Identical File & GET /api/v1/receipts/{Receipt_B_ID}/duplicates
+    API->>Svc: find_duplicates(Receipt_B_ID, user_id=UUID_B)
+    Svc->>DB: SELECT ReceiptFile JOIN Receipt WHERE sha256 = ... AND Receipt.user_id = UUID_B
+    DB-->>Svc: Matches within Tenant B Only (Tenant A Excluded)
+    Svc-->>UserB: 200 OK ([] - No Cross-Tenant Duplicate Leak)

@@ -8,6 +8,12 @@ ReceiptIQ is a multi-tenant financial document processing and expense intelligen
 - **`apps/frontend/`**: React 18, TypeScript 5, Vite 5, Tailwind CSS 3, and Lucide icons.
 - **Database**: PostgreSQL 16 storing financial quantities exclusively as `NUMERIC(12, 2)` mapped to Python `decimal.Decimal`.
 
+Editable Mermaid diagram files are maintained in [`docs/diagrams/`](diagrams/):
+- [`docs/diagrams/system_architecture.mmd`](diagrams/system_architecture.mmd)
+- [`docs/diagrams/receipt_processing_workflow.mmd`](diagrams/receipt_processing_workflow.mmd)
+- [`docs/diagrams/database_er_diagram.mmd`](diagrams/database_er_diagram.mmd)
+- [`docs/diagrams/auth_and_tenant_isolation.mmd`](diagrams/auth_and_tenant_isolation.mmd)
+
 ```mermaid
 flowchart LR
     Client["React 18 + TypeScript SPA"] -->|"JWT Bearer / HttpOnly Cookie"| API["FastAPI REST Layer (/api/v1)"]
