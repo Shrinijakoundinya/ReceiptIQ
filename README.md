@@ -144,11 +144,34 @@ flowchart LR
     Approved --> Analytics["9. Multi-Currency SQL Analytics\n& CSV/JSON Exports"]
 ```
 
-### Interactive UI Views (Live at `http://localhost:5173`)
-1. **Authentication Workspace (`apps/frontend/src/components/AuthView.tsx`):** Sign In and Create Account views with form validation, error alerts, and automatic session persistence.
-2. **Analytics Dashboard (`apps/frontend/src/components/AnalyticsDashboard.tsx`):** Six KPI overview cards, multi-currency ledger switcher banner, monthly spending bar chart (including zero-spend months), daily/weekly/monthly trend toggle, stacked category distribution bar, top merchants ranking, recent approved expenses table with direct review links, date/category/currency filter bar, and one-click CSV/JSON/Summary export buttons.
-3. **Receipt Ledger (`apps/frontend/src/components/ReceiptHistory.tsx`):** Paginated receipt table with status badges, merchant search, status/category filters, and one-click upload + automated OCR & extraction pipeline trigger.
-4. **Split-Screen Human Review (`apps/frontend/src/components/ReceiptImageViewer.tsx` + `ReceiptReviewForm.tsx`):** Left-pane authenticated document viewer (zoom, rotate, reset, PDF/image preview) paired with right-pane editable financial fields, dynamic line-item editor, arithmetic discrepancy alerts, duplicate candidate warnings, category assignment, Approve/Reject actions, and expandable chronological audit history.
+### Interactive UI Gallery (Live Application Screenshots)
+
+Genuine screenshots captured from the running ReceiptIQ application (`http://localhost:5173`) populated with synthetic demonstration data:
+
+#### 1. Analytics Dashboard
+Real-time SQL-backed financial analytics displaying 6 KPI overview cards, multi-currency ledger selector (`USD` / `EUR`), monthly spending trend bar chart (including zero-spend months), granular daily/weekly/monthly trend series, category distribution bar, top merchants ranking, recent approved expenses activity table, date/category/currency filters, and CSV/JSON/Summary export controls:
+
+![ReceiptIQ Analytics Dashboard](docs/assets/screenshots/01-analytics-dashboard.png)
+
+#### 2. Receipt Ledger
+Paginated, multi-tenant receipt ledger with merchant search, status filter pills (`All`, `Needs Review`, `Approved`, `Rejected`, `Uploaded`), category filter dropdown, confidence scores, and quick-review actions:
+
+![ReceiptIQ Receipt Ledger](docs/assets/screenshots/02-receipt-ledger.png)
+
+#### 3. Receipt Review (Split-Screen Human-in-the-Loop Verification & Audit Trail)
+Split-screen human review workspace pairing the left-pane document viewer (zoom, rotate, reset, image/PDF preview) with right-pane duplicate warnings, `Decimal` arithmetic reconciliation status, editable merchant/transaction/financial fields, line-item editor, expandable chronological audit history (`Full Historical Audit Trail`), and Approve/Reject workflow controls:
+
+![ReceiptIQ Split-Screen Receipt Review](docs/assets/screenshots/03-receipt-review.png)
+
+#### 4. Authentication
+Multi-tenant workspace Sign In and Create Account interface backed by `bcrypt` password verification, HS256 JWT tokens, and sliding-window brute-force rate limiting:
+
+![ReceiptIQ Authentication Interface](docs/assets/screenshots/04-authentication.png)
+
+#### 5. Receipt Processing & Needs-Review Queue
+Receipt upload and ingestion action bar (`JPEG`, `PNG`, `PDF` with magic-byte validation, OpenCV preprocessing, and Tesseract 5 OCR) filtered to active `Needs Review` documents awaiting human verification:
+
+![ReceiptIQ Receipt Processing and Review Queue](docs/assets/screenshots/05-receipt-processing.png)
 
 ---
 
@@ -224,8 +247,8 @@ erDiagram
 
 ### 1. Clone & Configure Environment
 ```powershell
-git clone https://github.com/<your-username>/receiptiq.git
-cd receiptiq
+git clone https://github.com/Shrinijakoundinya/ReceiptIQ.git
+cd ReceiptIQ
 Copy-Item .env.example .env
 ```
 *(On Linux/macOS, use `cp .env.example .env`. The default `.env.example` contains safe local development placeholders and requires no commercial API keys.)*
