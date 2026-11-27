@@ -2,7 +2,7 @@ services:
   db:
     image: postgres:16-alpine
     container_name: receiptiq-db
-    restart: always
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-receiptiq}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-receiptiq_secret}
@@ -23,10 +23,11 @@ services:
       context: ./apps/backend
       dockerfile: Dockerfile
     container_name: receiptiq-backend
-    restart: always
+    restart: unless-stopped
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       DEBUG: ${DEBUG:-true}
+      SECRET_KEY: ${SECRET_KEY:-receiptiq-insecure-dev-secret-key-change-in-production-12345}
       HOST: 0.0.0.0
       PORT: 8000
       POSTGRES_SERVER: db
@@ -36,11 +37,13 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-receiptiq_db}
     ports:
       - "8001:8000"
+    volumes:
+      - receipt_storage:/app/storage/receipts
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/v1/health || exit 1"]
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/v1/ready || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -51,7 +54,7 @@ services:
       context: ./apps/frontend
       dockerfile: Dockerfile
     container_name: receiptiq-frontend
-    restart: always
+    restart: unless-stopped
     ports:
       - "5173:5173"
     depends_on:
@@ -61,3 +64,5 @@ services:
 volumes:
   postgres_data:
     name: receiptiq_postgres_data
+  receipt_storage:
+    name: receiptiq_receipt_storage

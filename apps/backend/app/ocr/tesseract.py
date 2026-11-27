@@ -75,7 +75,7 @@ class TesseractOCREngine(BaseOCREngine):
         words: List[OCRWordBox] = []
         full_text_lines: List[str] = []
         current_line: List[str] = []
-        last_line_num = None
+        last_line_key = None
         total_conf = 0.0
 
         n_boxes = len(data.get("text", []))
@@ -94,6 +94,7 @@ class TesseractOCREngine(BaseOCREngine):
                 continue
 
             line_num = int(data.get("line_num", [0])[i])
+            par_num = int(data.get("par_num", [0])[i])
             block_num = int(data.get("block_num", [0])[i])
             page_num = int(data.get("page_num", [1])[i])
             left = int(data.get("left", [0])[i])
@@ -101,12 +102,13 @@ class TesseractOCREngine(BaseOCREngine):
             width = int(data.get("width", [0])[i])
             height = int(data.get("height", [0])[i])
 
-            # Track lines for readable full text formatting
-            if last_line_num is not None and line_num != last_line_num:
+            # Track composite (page, block, paragraph, line) key for accurate line breaks
+            line_key = (page_num, block_num, par_num, line_num)
+            if last_line_key is not None and line_key != last_line_key:
                 if current_line:
                     full_text_lines.append(" ".join(current_line))
                     current_line = []
-            last_line_num = line_num
+            last_line_key = line_key
             current_line.append(raw_text)
 
             word_box = OCRWordBox(

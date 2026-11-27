@@ -15,6 +15,9 @@ from app.core.exceptions import (
     UnsupportedMediaTypeError,
 )
 
+# Guard against decompression bomb attacks (50 megapixels max)
+Image.MAX_IMAGE_PIXELS = 50_000_000
+
 # Canonical magic byte signatures
 MAGIC_BYTES = {
     "image/jpeg": [b"\xFF\xD8\xFF"],
@@ -181,11 +184,16 @@ class StorageService:
         )
 
     def read_file(self, storage_path: str) -> bytes:
-        """Safely read stored receipt file."""
-        path = Path(storage_path)
-        if not path.is_file():
+        """Safely read stored receipt file with strict directory traversal containment."""
+        base_resolved = self.base_path.resolve()
+        target_resolved = Path(storage_path).resolve()
+        if not target_resolved.is_relative_to(base_resolved):
+            raise FileValidationError(
+                "Access denied: file path is outside the managed storage directory."
+            )
+        if not target_resolved.is_file():
             raise FileValidationError("Requested file does not exist on disk.")
-        return path.read_bytes()
+        return target_resolved.read_bytes()
 
 
 storage_service = StorageService()

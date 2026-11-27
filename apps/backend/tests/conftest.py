@@ -1,12 +1,14 @@
 import uuid
 import pytest
 from fastapi.testclient import TestClient
+from app.api.v1.auth import reset_auth_rate_limiter
 from app.main import app
 
 
 @pytest.fixture
 def unauth_client():
     """Unauthenticated client for testing 401 unauthorized behavior."""
+    reset_auth_rate_limiter()
     with TestClient(app) as c:
         yield c
 
@@ -14,8 +16,8 @@ def unauth_client():
 @pytest.fixture
 def client():
     """Client authenticated with a unique test tenant user."""
+    reset_auth_rate_limiter()
     with TestClient(app) as c:
-        # Create unique user for test isolation
         unique_suffix = uuid.uuid4().hex[:8]
         email = f"test_{unique_suffix}@receiptiq.local"
         password = "SecurePassword123!"

@@ -1,22 +1,26 @@
 from pathlib import Path
 from typing import List
-from pydantic import computed_field
+from pydantic import computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+INSECURE_DEFAULT_SECRET_KEY = "receiptiq-insecure-dev-secret-key-change-in-production-12345"
+INSECURE_DEFAULT_DB_PASSWORD = "receiptiq_secret"
 
 
 class Settings(BaseSettings):
     """ReceiptIQ Application Settings loaded from environment variables."""
 
     PROJECT_NAME: str = "ReceiptIQ"
-    VERSION: str = "0.1.0"
+    VERSION: str = "0.7.0"
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
 
     # Security & JWT configuration
-    SECRET_KEY: str = "receiptiq-insecure-dev-secret-key-change-in-production-12345"
+    SECRET_KEY: str = INSECURE_DEFAULT_SECRET_KEY
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
+    AUTH_RATE_LIMIT_PER_MINUTE: int = 120
 
     # Backend server bind configuration
     HOST: str = "0.0.0.0"
@@ -34,7 +38,7 @@ class Settings(BaseSettings):
     POSTGRES_SERVER: str = "localhost"
     POSTGRES_PORT: int = 5435
     POSTGRES_USER: str = "receiptiq"
-    POSTGRES_PASSWORD: str = "receiptiq_secret"
+    POSTGRES_PASSWORD: str = INSECURE_DEFAULT_DB_PASSWORD
     POSTGRES_DB: str = "receiptiq_db"
 
     # Storage parameters
@@ -57,6 +61,27 @@ class Settings(BaseSettings):
     OPENAI_MODEL: str = "gpt-4o-mini"
     GEMINI_API_KEY: str | None = None
     GEMINI_MODEL: str = "gemini-1.5-flash"
+
+    @model_validator(mode="after")
+    def enforce_production_security_invariants(self) -> "Settings":
+        """Prevents accidental startup in production with development secrets or debug mode."""
+        if self.ENVIRONMENT.strip().lower() == "production":
+            if self.DEBUG:
+                raise ValueError("DEBUG must be False when ENVIRONMENT='production'.")
+            if (
+                not self.SECRET_KEY
+                or self.SECRET_KEY == INSECURE_DEFAULT_SECRET_KEY
+                or len(self.SECRET_KEY) < 32
+            ):
+                raise ValueError(
+                    "SECRET_KEY must be replaced with a cryptographically random secret "
+                    "of at least 32 characters when ENVIRONMENT='production'."
+                )
+            if self.POSTGRES_PASSWORD == INSECURE_DEFAULT_DB_PASSWORD:
+                raise ValueError(
+                    "POSTGRES_PASSWORD cannot use the development default in production."
+                )
+        return self
 
     @computed_field  # type: ignore[prop-decorator]
     @property
