@@ -20,6 +20,7 @@ from app.models.base import Base
 if TYPE_CHECKING:
     from app.models.user import User
     from app.models.ocr import OCRResultModel
+    from app.models.extraction import ReceiptExtraction
 
 
 class ProcessingStatus(str, enum.Enum):
@@ -81,6 +82,9 @@ class Receipt(Base):
     )
     ocr_result: Mapped[Optional["OCRResultModel"]] = relationship(
         "OCRResultModel", back_populates="receipt", uselist=False, cascade="all, delete-orphan"
+    )
+    extraction: Mapped[Optional["ReceiptExtraction"]] = relationship(
+        "ReceiptExtraction", back_populates="receipt", uselist=False, cascade="all, delete-orphan"
     )
 
 

@@ -44,6 +44,15 @@ class Settings(BaseSettings):
     DEFAULT_OCR_LANGUAGE: str = "eng"
     DEFAULT_OCR_PSM: int = 6                       # Assume uniform single block of text
 
+    # AI Extraction parameters
+    EXTRACTION_PROVIDER: str = "auto"              # "auto", "openai", "gemini", "rule_based", "mock"
+    EXTRACTION_TIMEOUT_SECONDS: float = 30.0
+    OPENAI_API_KEY: str | None = None
+    OPENAI_API_BASE: str = "https://api.openai.com/v1"
+    OPENAI_MODEL: str = "gpt-4o-mini"
+    GEMINI_API_KEY: str | None = None
+    GEMINI_MODEL: str = "gemini-1.5-flash"
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def SQLALCHEMY_DATABASE_URI(self) -> str:

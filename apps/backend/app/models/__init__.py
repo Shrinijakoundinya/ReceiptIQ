@@ -8,6 +8,7 @@ from app.models.receipt import (
     ProcessingStatus,
 )
 from app.models.ocr import OCRResultModel
+from app.models.extraction import ReceiptExtraction
 
 __all__ = [
     "Base",
@@ -18,4 +19,5 @@ __all__ = [
     "ProcessingJob",
     "ProcessingStatus",
     "OCRResultModel",
+    "ReceiptExtraction",
 ]

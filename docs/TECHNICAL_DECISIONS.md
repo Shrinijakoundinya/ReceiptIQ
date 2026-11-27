@@ -19,7 +19,20 @@
 - **Consequences:** High-performance async database pool with standard Alembic schema evolution tooling.
 
 ## ADR 004: Evidence-Based Multi-Signal Confidence Calibration
-- **Status:** Accepted (Phase 1)
+- **Status:** Accepted (Phase 1, Implemented in Phase 3)
 - **Context:** LLM self-reported confidence is uncalibrated and prone to hallucinations.
 - **Decision:** Compute field-level confidence strictly from observable evidence: OCR character/word confidence, bounding box grounding, and financial arithmetic consistency.
 - **Consequences:** Robust, auditable confidence metrics that accurately route uncertain receipts to human review.
+
+## ADR 005: Provider-Agnostic LLM Extraction with Deterministic Rule-Based Fallback
+- **Status:** Accepted (Phase 3)
+- **Context:** Commercial LLM APIs may experience latency spikes, rate limits (HTTP 429), timeouts, or service outages. Furthermore, development and testing environments must function seamlessly without requiring active commercial API keys or incurring token costs.
+- **Decision:** Implement a `BaseReceiptExtractor` abstraction supporting an OpenAI-compatible HTTP client and a resilient deterministic `RuleBasedExtractor` fallback. If an LLM call fails, times out, or lacks credentials, the system automatically falls back to regex-based layout parsing, clearly flagging `is_fallback: True` and adjusting confidence scores.
+- **Consequences:** 100% offline availability for essential fields (merchant, date, total, tax, line items), zero reliance on paid APIs during automated CI runs, and guaranteed uptime.
+
+## ADR 006: Decoupled Extraction Persistence and Idempotent Upsert Strategy
+- **Status:** Accepted (Phase 3)
+- **Context:** Receipts undergo multi-stage transformations (Upload -> Ingestion -> OCR -> AI Extraction -> Human Review). Storing extraction output directly inside raw OCR or receipt tables risks inconsistent states and schema bloat.
+- **Decision:** Separate raw OCR output (`ocr_results`) from structured extraction models (`receipt_extractions`). Enforce a unique 1-to-1 relationship on `receipt_id` with idempotent upsert semantics so that re-processing updates the single authoritative record rather than corrupting state.
+- **Consequences:** Clean relational boundary, immutable historical OCR evidence, and auditability.
+

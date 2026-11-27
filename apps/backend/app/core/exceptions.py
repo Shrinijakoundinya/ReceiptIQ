@@ -39,7 +39,8 @@ class ResourceNotFoundError(ReceiptIQException):
 
 
 class ProcessingError(ReceiptIQException):
-    """Raised when image processing or OCR fails."""
+    """Raised when image processing, OCR, or extraction fails."""
 
-    def __init__(self, message: str, details: dict | None = None):
-        super().__init__(message, status_code=500, details=details)
+    def __init__(self, message: str, status_code: int = 422, details: dict | None = None):
+        super().__init__(message, status_code=status_code, details=details)
+

@@ -7,6 +7,16 @@ from app.schemas.receipt import (
     ReceiptOCRResponse,
     ReceiptFileResponse,
 )
+from app.schemas.extraction import (
+    MerchantInfo,
+    TransactionInfo,
+    LineItem,
+    FinancialSummary,
+    ValidationResult,
+    ExtractedReceiptData,
+    ExtractionResponse,
+    ValidationResponse,
+)
 
 __all__ = [
     "HealthResponse",
@@ -16,4 +26,13 @@ __all__ = [
     "ReceiptProcessResponse",
     "ReceiptOCRResponse",
     "ReceiptFileResponse",
+    "MerchantInfo",
+    "TransactionInfo",
+    "LineItem",
+    "FinancialSummary",
+    "ValidationResult",
+    "ExtractedReceiptData",
+    "ExtractionResponse",
+    "ValidationResponse",
 ]
+

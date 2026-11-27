@@ -25,6 +25,7 @@ from app.models import (
 from app.ocr.base import OCRWordBox
 from app.ocr.factory import get_ocr_engine
 from app.processors.image import preprocessor
+from app.schemas.extraction import ExtractionResponse, ValidationResponse
 from app.schemas.receipt import (
     ReceiptListResponse,
     ReceiptOCRResponse,
@@ -32,6 +33,7 @@ from app.schemas.receipt import (
     ReceiptResponse,
     ReceiptUploadResponse,
 )
+from app.services.extraction import ExtractionService
 from app.services.storage import storage_service
 
 router = APIRouter(prefix="/receipts", tags=["Receipts"])
@@ -357,3 +359,50 @@ async def get_receipt_ocr(
         words=words,
         metadata=ocr_result.metadata_json or {},
     )
+
+
+@router.post(
+    "/{receipt_id}/extract",
+    response_model=ExtractionResponse,
+    summary="Extract structured financial details using AI with deterministic fallback",
+)
+async def extract_receipt_data(
+    receipt_id: uuid.UUID,
+    engine: Optional[str] = Query(
+        None,
+        description="Optional extractor engine override (e.g. 'auto', 'openai', 'rule_based', 'mock')",
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> ExtractionResponse:
+    """Extracts merchant, transaction, financial, line-item details with arithmetic and evidence validation."""
+    service = ExtractionService(db)
+    return await service.extract_receipt(receipt_id, engine_override=engine)
+
+
+@router.get(
+    "/{receipt_id}/extraction",
+    response_model=ExtractionResponse,
+    summary="Retrieve structured extraction data and line items",
+)
+async def get_receipt_extraction(
+    receipt_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ExtractionResponse:
+    """Retrieve the persisted extraction object for a receipt."""
+    service = ExtractionService(db)
+    return await service.get_extraction(receipt_id)
+
+
+@router.get(
+    "/{receipt_id}/validation",
+    response_model=ValidationResponse,
+    summary="Retrieve mathematical reconciliation and validation results",
+)
+async def get_receipt_validation(
+    receipt_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ValidationResponse:
+    """Retrieve validation status, arithmetic consistency, and discrepancy analysis."""
+    service = ExtractionService(db)
+    return await service.get_validation(receipt_id)
+
