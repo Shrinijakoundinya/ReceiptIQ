@@ -15,6 +15,7 @@ import {
   LineItem,
   Category,
 } from "../types/receipt";
+import { useAuth } from "../context/AuthContext";
 
 interface Props {
   reviewData: ReceiptReviewSummary;
@@ -29,6 +30,7 @@ export const ReceiptReviewForm: React.FC<Props> = ({
   onRefresh,
   onBack,
 }) => {
+  const { authFetch } = useAuth();
   // Form State initialized from reviewData
   const [merchantName, setMerchantName] = useState(reviewData.merchant.name || "");
   const [merchantAddress, setMerchantAddress] = useState(reviewData.merchant.address || "");
@@ -114,7 +116,7 @@ export const ReceiptReviewForm: React.FC<Props> = ({
         notes: notes || "User field corrections applied",
       };
 
-      const res = await fetch(`http://localhost:8001/api/v1/receipts/${reviewData.receipt_id}/correct`, {
+      const res = await authFetch(`http://localhost:8001/api/v1/receipts/${reviewData.receipt_id}/correct`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -139,7 +141,7 @@ export const ReceiptReviewForm: React.FC<Props> = ({
     setApproving(true);
     setFeedback(null);
     try {
-      const res = await fetch(`http://localhost:8001/api/v1/receipts/${reviewData.receipt_id}/approve`, {
+      const res = await authFetch(`http://localhost:8001/api/v1/receipts/${reviewData.receipt_id}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ notes: "Approved via review dashboard" }),
@@ -168,7 +170,7 @@ export const ReceiptReviewForm: React.FC<Props> = ({
     setRejecting(true);
     setFeedback(null);
     try {
-      const res = await fetch(`http://localhost:8001/api/v1/receipts/${reviewData.receipt_id}/reject`, {
+      const res = await authFetch(`http://localhost:8001/api/v1/receipts/${reviewData.receipt_id}/reject`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason: rejectReason, notes: "Rejected via review interface" }),

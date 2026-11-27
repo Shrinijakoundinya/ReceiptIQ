@@ -14,6 +14,7 @@ async_engine = create_async_engine(
     echo=False,
     future=True,
     poolclass=NullPool,
+    connect_args={"timeout": 5, "command_timeout": 15},
 )
 
 async_session_factory = async_sessionmaker(

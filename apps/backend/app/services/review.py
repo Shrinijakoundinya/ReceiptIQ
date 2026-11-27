@@ -42,7 +42,11 @@ class ReviewService:
         self.dup_service = DuplicateDetectionService(db)
         self.cat_service = CategorizationService(db)
 
-    async def get_review_summary(self, receipt_id: uuid.UUID) -> ReceiptReviewSummary:
+    async def get_review_summary(
+        self,
+        receipt_id: uuid.UUID,
+        user_id: Optional[uuid.UUID] = None,
+    ) -> ReceiptReviewSummary:
         """Assembles full review dashboard payload combining physical file, data, and audit trail."""
         stmt = (
             select(Receipt)
@@ -55,6 +59,9 @@ class ReviewService:
                 selectinload(Receipt.category_rel),
             )
         )
+        if user_id:
+            stmt = stmt.where(Receipt.user_id == user_id)
+
         res = await self.db.execute(stmt)
         receipt = res.scalar_one_or_none()
         if not receipt:
@@ -177,7 +184,7 @@ class ReviewService:
         category = CategoryResponse.model_validate(receipt.category_rel) if receipt.category_rel else None
 
         # 4. Duplicate candidates scan
-        duplicates = await self.dup_service.find_duplicates(receipt_id)
+        duplicates = await self.dup_service.find_duplicates(receipt_id, user_id=receipt.user_id)
 
         # 5. Audit trail
         audit_trail = [AuditLogResponse.model_validate(a) for a in receipt.audit_logs]
@@ -223,7 +230,7 @@ class ReviewService:
         """Applies field corrections, recomputes validation, and persists audit logs."""
         stmt = (
             select(Receipt)
-            .where(Receipt.id == receipt_id)
+            .where(Receipt.id == receipt_id, Receipt.user_id == user_id)
             .options(
                 selectinload(Receipt.corrections),
                 selectinload(Receipt.category_rel),
@@ -389,14 +396,18 @@ class ReviewService:
         notes: Optional[str] = None,
     ) -> Receipt:
         """Approves a receipt after validating that no critical discrepancies remain."""
-        summary = await self.get_review_summary(receipt_id)
+        summary = await self.get_review_summary(receipt_id, user_id=user_id)
         if not summary.can_approve:
             issues_str = "; ".join(summary.validation.issues) or "Unresolved validation issues."
             raise ProcessingError(
                 f"Cannot approve receipt {receipt_id} with unresolved discrepancies: {issues_str}"
             )
 
-        stmt = select(Receipt).where(Receipt.id == receipt_id).options(selectinload(Receipt.files))
+        stmt = (
+            select(Receipt)
+            .where(Receipt.id == receipt_id, Receipt.user_id == user_id)
+            .options(selectinload(Receipt.files))
+        )
         receipt = (await self.db.execute(stmt)).scalar_one()
 
         old_status = receipt.status.value
@@ -415,7 +426,11 @@ class ReviewService:
         )
         await self.db.commit()
         # Reload with files for clean Pydantic serialization
-        reload_stmt = select(Receipt).where(Receipt.id == receipt_id).options(selectinload(Receipt.files))
+        reload_stmt = (
+            select(Receipt)
+            .where(Receipt.id == receipt_id, Receipt.user_id == user_id)
+            .options(selectinload(Receipt.files))
+        )
         return (await self.db.execute(reload_stmt)).scalar_one()
 
     async def reject_receipt(
@@ -429,7 +444,11 @@ class ReviewService:
         if not reason or not reason.strip():
             raise ProcessingError("Rejection reason is required")
 
-        stmt = select(Receipt).where(Receipt.id == receipt_id).options(selectinload(Receipt.files))
+        stmt = (
+            select(Receipt)
+            .where(Receipt.id == receipt_id, Receipt.user_id == user_id)
+            .options(selectinload(Receipt.files))
+        )
         receipt = (await self.db.execute(stmt)).scalar_one_or_none()
         if not receipt:
             raise ResourceNotFoundError(f"Receipt {receipt_id} not found")
@@ -454,5 +473,9 @@ class ReviewService:
         )
         await self.db.commit()
         # Reload with files for clean Pydantic serialization
-        reload_stmt = select(Receipt).where(Receipt.id == receipt_id).options(selectinload(Receipt.files))
+        reload_stmt = (
+            select(Receipt)
+            .where(Receipt.id == receipt_id, Receipt.user_id == user_id)
+            .options(selectinload(Receipt.files))
+        )
         return (await self.db.execute(reload_stmt)).scalar_one()

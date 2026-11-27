@@ -13,6 +13,11 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
 
+    # Security & JWT configuration
+    SECRET_KEY: str = "receiptiq-insecure-dev-secret-key-change-in-production-12345"
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
+
     # Backend server bind configuration
     HOST: str = "0.0.0.0"
     PORT: int = 8000

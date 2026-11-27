@@ -40,11 +40,14 @@ class ExtractionService:
     async def extract_receipt(
         self,
         receipt_id: uuid.UUID,
+        user_id: Optional[uuid.UUID] = None,
         engine_override: Optional[str] = None,
     ) -> ExtractionResponse:
         """Extracts structured financial details for an OCR-processed receipt."""
-        # 1. Fetch receipt and OCR results
+        # 1. Fetch receipt and OCR results (scoped to user)
         stmt = select(Receipt).where(Receipt.id == receipt_id)
+        if user_id:
+            stmt = stmt.where(Receipt.user_id == user_id)
         result = await self.db.execute(stmt)
         receipt = result.scalar_one_or_none()
         if not receipt:
@@ -170,18 +173,38 @@ class ExtractionService:
 
         return self._build_extraction_response(extraction_record)
 
-    async def get_extraction(self, receipt_id: uuid.UUID) -> ExtractionResponse:
+    async def get_extraction(
+        self,
+        receipt_id: uuid.UUID,
+        user_id: Optional[uuid.UUID] = None,
+    ) -> ExtractionResponse:
         """Retrieves existing extraction results for a receipt."""
-        stmt = select(ReceiptExtraction).where(ReceiptExtraction.receipt_id == receipt_id)
+        stmt = (
+            select(ReceiptExtraction)
+            .join(ReceiptExtraction.receipt)
+            .where(ReceiptExtraction.receipt_id == receipt_id)
+        )
+        if user_id:
+            stmt = stmt.where(Receipt.user_id == user_id)
         result = await self.db.execute(stmt)
         record = result.scalar_one_or_none()
         if not record:
             raise ResourceNotFoundError(f"No extraction found for receipt {receipt_id}")
         return self._build_extraction_response(record)
 
-    async def get_validation(self, receipt_id: uuid.UUID) -> ValidationResponse:
+    async def get_validation(
+        self,
+        receipt_id: uuid.UUID,
+        user_id: Optional[uuid.UUID] = None,
+    ) -> ValidationResponse:
         """Retrieves validation and arithmetic consistency for an extraction."""
-        stmt = select(ReceiptExtraction).where(ReceiptExtraction.receipt_id == receipt_id)
+        stmt = (
+            select(ReceiptExtraction)
+            .join(ReceiptExtraction.receipt)
+            .where(ReceiptExtraction.receipt_id == receipt_id)
+        )
+        if user_id:
+            stmt = stmt.where(Receipt.user_id == user_id)
         result = await self.db.execute(stmt)
         record = result.scalar_one_or_none()
         if not record:

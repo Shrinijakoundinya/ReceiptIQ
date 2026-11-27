@@ -67,19 +67,27 @@ class DuplicateDetectionService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def find_duplicates(self, receipt_id: uuid.UUID) -> List[DuplicateCandidate]:
-        """Scans for potential duplicate candidates matching the given receipt."""
-        # 1. Fetch target receipt and its file
-        stmt = (
+    async def find_duplicates(
+        self,
+        receipt_id: uuid.UUID,
+        user_id: Optional[uuid.UUID] = None,
+    ) -> List[DuplicateCandidate]:
+        """Scans for potential duplicate candidates strictly within the authenticated user's receipts."""
+        # 1. Fetch target receipt and its file scoped to user
+        query = (
             select(Receipt)
             .where(Receipt.id == receipt_id)
             .options(selectinload(Receipt.files))
         )
-        res = await self.db.execute(stmt)
+        if user_id:
+            query = query.where(Receipt.user_id == user_id)
+
+        res = await self.db.execute(query)
         target = res.scalar_one_or_none()
         if not target or not target.files:
             return []
 
+        owner_id = target.user_id
         target_file = target.files[0]
         target_sha256 = target_file.file_hash_sha256
         target_phash = target_file.perceptual_hash
@@ -87,12 +95,14 @@ class DuplicateDetectionService:
         candidates: List[DuplicateCandidate] = []
         seen_ids: set[uuid.UUID] = set()
 
-        # 2. Check for exact SHA-256 match in other receipts
+        # 2. Check for exact SHA-256 match within the SAME user's receipts
         sha_stmt = (
             select(ReceiptFile)
+            .join(ReceiptFile.receipt)
             .where(
                 ReceiptFile.file_hash_sha256 == target_sha256,
                 ReceiptFile.receipt_id != receipt_id,
+                Receipt.user_id == owner_id,
             )
             .options(selectinload(ReceiptFile.receipt))
         )
@@ -113,13 +123,15 @@ class DuplicateDetectionService:
                     )
                 )
 
-        # 3. Check for Perceptual Hash similarity
+        # 3. Check for Perceptual Hash similarity within the SAME user's receipts
         if target_phash:
             phash_stmt = (
                 select(ReceiptFile)
+                .join(ReceiptFile.receipt)
                 .where(
                     ReceiptFile.receipt_id != receipt_id,
                     ReceiptFile.perceptual_hash.isnot(None),
+                    Receipt.user_id == owner_id,
                 )
                 .options(selectinload(ReceiptFile.receipt))
             )
@@ -145,12 +157,13 @@ class DuplicateDetectionService:
                         )
                     )
 
-        # 4. Check for Metadata Match (Same Merchant + Same Date + Same Amount)
+        # 4. Check for Metadata Match within the SAME user's receipts
         if target.merchant_name and target.transaction_date and target.total_amount:
             meta_stmt = (
                 select(Receipt)
                 .where(
                     Receipt.id != receipt_id,
+                    Receipt.user_id == owner_id,
                     Receipt.merchant_name.ilike(f"%{target.merchant_name.strip()}%"),
                     Receipt.transaction_date == target.transaction_date,
                 )

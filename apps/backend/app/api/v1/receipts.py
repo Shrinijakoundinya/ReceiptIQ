@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.core.exceptions import (
     FileTooLargeError,
@@ -52,27 +53,6 @@ from app.services.storage import storage_service
 
 router = APIRouter(prefix="/receipts", tags=["Receipts"])
 
-# Dedicated development tenant ID until Auth module in Phase 5
-DEV_USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
-
-
-async def ensure_dev_user(db: AsyncSession) -> User:
-    """Ensure a baseline tenant user exists in the local development environment."""
-    result = await db.execute(select(User).where(User.id == DEV_USER_ID))
-    user = result.scalar_one_or_none()
-    if not user:
-        user = User(
-            id=DEV_USER_ID,
-            email="dev@receiptiq.local",
-            hashed_password="development_dummy_hash",
-            full_name="ReceiptIQ Dev User",
-            is_active=True,
-            is_superuser=True,
-        )
-        db.add(user)
-        await db.flush()
-    return user
-
 
 @router.post(
     "/upload",
@@ -82,12 +62,12 @@ async def ensure_dev_user(db: AsyncSession) -> User:
 )
 async def upload_receipt(
     file: UploadFile = File(..., description="Receipt document image or PDF"),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptUploadResponse:
-    """Accepts, validates, hashes, and persists receipt document with security guarantees."""
+    """Accepts, validates, hashes, and persists receipt document scoped to the authenticated user."""
     try:
         content = await file.read()
-        await ensure_dev_user(db)
 
         receipt_id = uuid.uuid4()
 
@@ -100,7 +80,7 @@ async def upload_receipt(
 
         receipt = Receipt(
             id=receipt_id,
-            user_id=DEV_USER_ID,
+            user_id=current_user.id,
             status=ProcessingStatus.UPLOADED,
             currency="USD",
         )
@@ -166,11 +146,16 @@ async def list_receipts(
     status_filter: Optional[ProcessingStatus] = Query(None, alias="status"),
     search: Optional[str] = Query(None, description="Search by merchant name"),
     category: Optional[str] = Query(None, description="Filter by category slug or name"),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptListResponse:
-    """Retrieve paginated receipt summaries with multi-field filtering."""
-    query = select(Receipt).options(selectinload(Receipt.files))
-    count_query = select(func.count(Receipt.id))
+    """Retrieve paginated receipt summaries scoped strictly to authenticated user."""
+    query = (
+        select(Receipt)
+        .options(selectinload(Receipt.files))
+        .where(Receipt.user_id == current_user.id)
+    )
+    count_query = select(func.count(Receipt.id)).where(Receipt.user_id == current_user.id)
 
     if status_filter:
         query = query.where(Receipt.status == status_filter)
@@ -209,13 +194,14 @@ async def list_receipts(
 )
 async def get_receipt(
     receipt_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptResponse:
-    """Fetch complete metadata for an individual receipt."""
+    """Fetch complete metadata for an individual receipt scoped to owner."""
     stmt = (
         select(Receipt)
         .options(selectinload(Receipt.files))
-        .where(Receipt.id == receipt_id)
+        .where(Receipt.id == receipt_id, Receipt.user_id == current_user.id)
     )
     result = await db.execute(stmt)
     receipt = result.scalar_one_or_none()
@@ -233,13 +219,14 @@ async def get_receipt(
 )
 async def process_receipt(
     receipt_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptProcessResponse:
-    """Execute the modular OpenCV preprocessor and Tesseract OCR engine."""
+    """Execute the modular OpenCV preprocessor and Tesseract OCR engine for user's receipt."""
     stmt = (
         select(Receipt)
         .options(selectinload(Receipt.files), selectinload(Receipt.ocr_result))
-        .where(Receipt.id == receipt_id)
+        .where(Receipt.id == receipt_id, Receipt.user_id == current_user.id)
     )
     res = await db.execute(stmt)
     receipt = res.scalar_one_or_none()
@@ -360,9 +347,15 @@ async def process_receipt(
 )
 async def get_receipt_ocr(
     receipt_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptOCRResponse:
-    """Retrieve full text, individual word coordinates, and confidence values."""
+    """Retrieve full text, individual word coordinates, and confidence values scoped to owner."""
+    chk_stmt = select(Receipt.id).where(Receipt.id == receipt_id, Receipt.user_id == current_user.id)
+    owner_chk = (await db.execute(chk_stmt)).scalar_one_or_none()
+    if not owner_chk:
+        raise HTTPException(status_code=404, detail="Receipt not found.")
+
     stmt = select(OCRResultModel).where(OCRResultModel.receipt_id == receipt_id)
     res = await db.execute(stmt)
     ocr_result = res.scalar_one_or_none()
@@ -399,11 +392,12 @@ async def extract_receipt_data(
         None,
         description="Optional extractor engine override (e.g. 'auto', 'openai', 'rule_based', 'mock')",
     ),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ExtractionResponse:
     """Extracts merchant, transaction, financial, line-item details with arithmetic and evidence validation."""
     service = ExtractionService(db)
-    return await service.extract_receipt(receipt_id, engine_override=engine)
+    return await service.extract_receipt(receipt_id, user_id=current_user.id, engine_override=engine)
 
 
 @router.get(
@@ -413,11 +407,12 @@ async def extract_receipt_data(
 )
 async def get_receipt_extraction(
     receipt_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ExtractionResponse:
     """Retrieve the persisted extraction object for a receipt."""
     service = ExtractionService(db)
-    return await service.get_extraction(receipt_id)
+    return await service.get_extraction(receipt_id, user_id=current_user.id)
 
 
 @router.get(
@@ -427,11 +422,12 @@ async def get_receipt_extraction(
 )
 async def get_receipt_validation(
     receipt_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ValidationResponse:
     """Retrieve validation status, arithmetic consistency, and discrepancy analysis."""
     service = ExtractionService(db)
-    return await service.get_validation(receipt_id)
+    return await service.get_validation(receipt_id, user_id=current_user.id)
 
 
 @router.get(
@@ -440,12 +436,13 @@ async def get_receipt_validation(
 )
 async def get_receipt_file(
     receipt_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Serves the raw receipt document with verified Content-Type for browser preview."""
+    """Serves the raw receipt document with verified Content-Type for browser preview scoped to owner."""
     stmt = (
         select(Receipt)
-        .where(Receipt.id == receipt_id)
+        .where(Receipt.id == receipt_id, Receipt.user_id == current_user.id)
         .options(selectinload(Receipt.files))
     )
     receipt = (await db.execute(stmt)).scalar_one_or_none()
@@ -472,11 +469,12 @@ async def get_receipt_file(
 )
 async def get_receipt_review(
     receipt_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptReviewSummary:
     """Consolidated review interface data: physical file, extracted/corrected values, validation, and audit trail."""
     service = ReviewService(db)
-    return await service.get_review_summary(receipt_id)
+    return await service.get_review_summary(receipt_id, user_id=current_user.id)
 
 
 @router.put(
@@ -487,12 +485,12 @@ async def get_receipt_review(
 async def correct_receipt_fields(
     receipt_id: uuid.UUID,
     request: ReceiptCorrectionRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptCorrectionResponse:
     """Applies user field corrections, generates audit records, and refreshes arithmetic validation."""
-    await ensure_dev_user(db)
     service = ReviewService(db)
-    return await service.apply_corrections(receipt_id, DEV_USER_ID, request)
+    return await service.apply_corrections(receipt_id, current_user.id, request)
 
 
 @router.post(
@@ -503,12 +501,12 @@ async def correct_receipt_fields(
 async def approve_receipt(
     receipt_id: uuid.UUID,
     request: Optional[ApprovalRequest] = None,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptResponse:
     """Marks receipt approved. Blocked if critical arithmetic discrepancies remain unresolved."""
-    await ensure_dev_user(db)
     service = ReviewService(db)
-    receipt = await service.approve_receipt(receipt_id, DEV_USER_ID, request.notes if request else None)
+    receipt = await service.approve_receipt(receipt_id, current_user.id, request.notes if request else None)
     return ReceiptResponse.model_validate(receipt)
 
 
@@ -520,12 +518,12 @@ async def approve_receipt(
 async def reject_receipt(
     receipt_id: uuid.UUID,
     request: RejectionRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptResponse:
     """Marks receipt rejected with recorded reason."""
-    await ensure_dev_user(db)
     service = ReviewService(db)
-    receipt = await service.reject_receipt(receipt_id, DEV_USER_ID, request.reason, request.notes)
+    receipt = await service.reject_receipt(receipt_id, current_user.id, request.reason, request.notes)
     return ReceiptResponse.model_validate(receipt)
 
 
@@ -536,9 +534,15 @@ async def reject_receipt(
 )
 async def get_receipt_audit_trail(
     receipt_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> List[AuditLogResponse]:
     """Retrieve chronological audit trail recording all user corrections and state changes."""
+    chk_stmt = select(Receipt.id).where(Receipt.id == receipt_id, Receipt.user_id == current_user.id)
+    owner_chk = (await db.execute(chk_stmt)).scalar_one_or_none()
+    if not owner_chk:
+        raise HTTPException(status_code=404, detail="Receipt not found.")
+
     stmt = (
         select(ReceiptAuditLog)
         .where(ReceiptAuditLog.receipt_id == receipt_id)
@@ -555,11 +559,12 @@ async def get_receipt_audit_trail(
 )
 async def get_receipt_duplicates(
     receipt_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> List[DuplicateCandidate]:
-    """Scans for potential duplicate receipt candidates."""
+    """Scans for potential duplicate receipt candidates strictly within caller's receipts."""
     service = DuplicateDetectionService(db)
-    return await service.find_duplicates(receipt_id)
+    return await service.find_duplicates(receipt_id, user_id=current_user.id)
 
 
 @router.patch(
@@ -570,13 +575,13 @@ async def get_receipt_duplicates(
 async def set_receipt_category(
     receipt_id: uuid.UUID,
     category_slug: str = Query(..., description="Target category slug (e.g. 'groceries', 'utilities')"),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptResponse:
     """Assigns an expense category to a receipt and records an audit log entry."""
-    await ensure_dev_user(db)
     stmt = (
         select(Receipt)
-        .where(Receipt.id == receipt_id)
+        .where(Receipt.id == receipt_id, Receipt.user_id == current_user.id)
         .options(selectinload(Receipt.category_rel))
     )
     receipt = (await db.execute(stmt)).scalar_one_or_none()
@@ -595,7 +600,7 @@ async def set_receipt_category(
     db.add(
         ReceiptAuditLog(
             receipt_id=receipt.id,
-            user_id=DEV_USER_ID,
+            user_id=current_user.id,
             action="CATEGORY_CHANGED",
             field_name="category",
             old_value=old_cat_name,
@@ -607,5 +612,3 @@ async def set_receipt_category(
     reload_stmt = select(Receipt).where(Receipt.id == receipt_id).options(selectinload(Receipt.files))
     reloaded_receipt = (await db.execute(reload_stmt)).scalar_one()
     return ReceiptResponse.model_validate(reloaded_receipt)
-
-

@@ -1,5 +1,6 @@
-import React, { useState } from "react";
-import { ZoomIn, ZoomOut, RotateCw, RefreshCw } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { ZoomIn, ZoomOut, RotateCw, RefreshCw, Loader2 } from "lucide-react";
+import { useAuth } from "../context/AuthContext";
 
 interface Props {
   fileUrl: string;
@@ -8,8 +9,50 @@ interface Props {
 }
 
 export const ReceiptImageViewer: React.FC<Props> = ({ fileUrl, originalFilename, mimeType }) => {
+  const { authFetch } = useAuth();
   const [scale, setScale] = useState<number>(1);
   const [rotation, setRotation] = useState<number>(0);
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+
+    const loadProtectedFile = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await authFetch(fileUrl);
+        if (!res.ok) {
+          throw new Error(`Failed to load receipt file (HTTP ${res.status})`);
+        }
+        const blob = await res.blob();
+        if (active) {
+          createdUrl = URL.createObjectURL(blob);
+          setBlobUrl(createdUrl);
+        }
+      } catch (err: any) {
+        if (active) {
+          setError(err.message || "Failed to load document");
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    loadProtectedFile();
+
+    return () => {
+      active = false;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [fileUrl]);
 
   const zoomIn = () => setScale((prev) => Math.min(prev + 0.25, 3.5));
   const zoomOut = () => setScale((prev) => Math.max(prev - 0.25, 0.5));
@@ -66,13 +109,23 @@ export const ReceiptImageViewer: React.FC<Props> = ({ fileUrl, originalFilename,
 
       {/* Viewer Canvas */}
       <div className="flex-1 overflow-auto p-4 flex items-center justify-center relative min-h-[480px]">
-        {isPdf ? (
+        {loading ? (
+          <div className="flex flex-col items-center justify-center text-slate-400 space-y-2">
+            <Loader2 className="w-6 h-6 animate-spin text-emerald-500" />
+            <span className="text-xs">Decrypting document preview...</span>
+          </div>
+        ) : error ? (
+          <div className="text-rose-400 text-xs text-center p-4">
+            <p className="font-semibold mb-1">Preview Unavailable</p>
+            <p className="text-slate-400">{error}</p>
+          </div>
+        ) : isPdf && blobUrl ? (
           <iframe
-            src={fileUrl}
+            src={blobUrl}
             className="w-full h-full border-0 rounded"
             title="PDF Receipt Preview"
           />
-        ) : (
+        ) : blobUrl ? (
           <div
             className="transition-transform duration-150 ease-out flex items-center justify-center"
             style={{
@@ -81,12 +134,12 @@ export const ReceiptImageViewer: React.FC<Props> = ({ fileUrl, originalFilename,
             }}
           >
             <img
-              src={fileUrl}
+              src={blobUrl}
               alt="Receipt document"
               className="max-h-[600px] max-w-full rounded shadow-2xl object-contain"
             />
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );

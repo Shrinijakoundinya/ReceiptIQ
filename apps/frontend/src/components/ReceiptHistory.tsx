@@ -5,6 +5,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Category, ProcessingStatus, ReceiptSummaryItem } from "../types/receipt";
+import { useAuth } from "../context/AuthContext";
 
 interface Props {
   onSelectReceipt: (receiptId: string) => void;
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export const ReceiptHistory: React.FC<Props> = ({ onSelectReceipt, categories }) => {
+  const { authFetch } = useAuth();
   const [receipts, setReceipts] = useState<ReceiptSummaryItem[]>([]);
   const [total, setTotal] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
@@ -31,7 +33,7 @@ export const ReceiptHistory: React.FC<Props> = ({ onSelectReceipt, categories })
       if (selectedStatus !== "all") params.append("status", selectedStatus);
       if (selectedCategory !== "all") params.append("category", selectedCategory);
 
-      const res = await fetch(`http://localhost:8001/api/v1/receipts?${params.toString()}`);
+      const res = await authFetch(`http://localhost:8001/api/v1/receipts?${params.toString()}`);
       if (!res.ok) throw new Error("Failed to load receipts");
       const data = await res.json();
       setReceipts(data.items);
@@ -61,7 +63,7 @@ export const ReceiptHistory: React.FC<Props> = ({ onSelectReceipt, categories })
       formData.append("file", file);
 
       // 1. Upload
-      const uploadRes = await fetch("http://localhost:8001/api/v1/receipts/upload", {
+      const uploadRes = await authFetch("http://localhost:8001/api/v1/receipts/upload", {
         method: "POST",
         body: formData,
       });
@@ -75,12 +77,12 @@ export const ReceiptHistory: React.FC<Props> = ({ onSelectReceipt, categories })
       const receiptId = uploadData.receipt_id;
 
       // 2. Trigger OCR processing
-      await fetch(`http://localhost:8001/api/v1/receipts/${receiptId}/process`, {
+      await authFetch(`http://localhost:8001/api/v1/receipts/${receiptId}/process`, {
         method: "POST",
       });
 
       // 3. Trigger extraction
-      await fetch(`http://localhost:8001/api/v1/receipts/${receiptId}/extract`, {
+      await authFetch(`http://localhost:8001/api/v1/receipts/${receiptId}/extract`, {
         method: "POST",
       });
 
@@ -266,7 +268,7 @@ export const ReceiptHistory: React.FC<Props> = ({ onSelectReceipt, categories })
 
         <div className="px-4 py-3 bg-slate-50/50 border-t border-slate-100 text-xs text-slate-500 flex justify-between items-center">
           <span>Showing {receipts.length} of {total} records</span>
-          <span className="text-[11px]">ReceiptIQ Production Ledger</span>
+          <span className="text-[11px]">ReceiptIQ Multi-Tenant Ledger</span>
         </div>
       </div>
     </div>
