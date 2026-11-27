@@ -1,15 +1,26 @@
 import { useEffect, useState } from "react";
-import { Receipt, RefreshCw, ArrowLeft, LogOut, User as UserIcon, ShieldCheck } from "lucide-react";
+import {
+  Receipt,
+  RefreshCw,
+  ArrowLeft,
+  LogOut,
+  User as UserIcon,
+  ShieldCheck,
+  BarChart3,
+  ListFilter,
+} from "lucide-react";
 import { Category, ReceiptReviewSummary } from "./types/receipt";
 import { ReceiptHistory } from "./components/ReceiptHistory";
 import { ReceiptImageViewer } from "./components/ReceiptImageViewer";
 import { ReceiptReviewForm } from "./components/ReceiptReviewForm";
+import { AnalyticsDashboard } from "./components/AnalyticsDashboard";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { AuthView } from "./components/AuthView";
 
 function MainDashboard() {
   const { user, logout, authFetch } = useAuth();
-  const [currentView, setCurrentView] = useState<"history" | "review">("history");
+  const [currentView, setCurrentView] = useState<"analytics" | "history" | "review">("analytics");
+  const [previousView, setPreviousView] = useState<"analytics" | "history">("analytics");
   const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
   const [reviewData, setReviewData] = useState<ReceiptReviewSummary | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -28,7 +39,12 @@ function MainDashboard() {
   }, []);
 
   // Fetch review summary when receipt selected
-  const loadReceiptReview = async (id: string) => {
+  const loadReceiptReview = async (id: string, fromView?: "analytics" | "history") => {
+    if (fromView) {
+      setPreviousView(fromView);
+    } else if (currentView === "analytics" || currentView === "history") {
+      setPreviousView(currentView);
+    }
     setLoadingReview(true);
     setErrorReview(null);
     try {
@@ -48,8 +64,8 @@ function MainDashboard() {
     }
   };
 
-  const handleBackToHistory = () => {
-    setCurrentView("history");
+  const handleReturnFromReview = () => {
+    setCurrentView(previousView);
     setSelectedReceiptId(null);
     setReviewData(null);
   };
@@ -60,7 +76,11 @@ function MainDashboard() {
       <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between sticky top-0 z-40 shadow-xs">
         <div className="flex items-center space-x-3">
           <div
-            onClick={handleBackToHistory}
+            onClick={() => {
+              setCurrentView("analytics");
+              setSelectedReceiptId(null);
+              setReviewData(null);
+            }}
             className="flex items-center space-x-2.5 cursor-pointer hover:opacity-90 transition"
           >
             <div className="bg-emerald-600 text-white p-2 rounded-lg shadow-xs">
@@ -70,25 +90,51 @@ function MainDashboard() {
               <div className="flex items-center space-x-2">
                 <span className="font-bold text-lg text-slate-900 tracking-tight">ReceiptIQ</span>
                 <span className="text-[10px] bg-emerald-100 text-emerald-800 font-semibold px-2 py-0.5 rounded-full">
-                  v0.5.0
+                  v0.6.0
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 font-medium">Multi-Tenant AI Receipt Intelligence</p>
+              <p className="text-[11px] text-slate-500 font-medium">
+                AI Receipt Intelligence & Financial Analytics
+              </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center space-x-3">
-          <button
-            onClick={handleBackToHistory}
-            className={`text-xs font-semibold px-3 py-1.5 rounded-md transition ${
-              currentView === "history"
-                ? "bg-slate-900 text-white"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
-          >
-            Receipt Ledger
-          </button>
+        <div className="flex items-center space-x-2 sm:space-x-3">
+          {/* Primary Navigation Pills */}
+          <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200">
+            <button
+              onClick={() => {
+                setCurrentView("analytics");
+                setSelectedReceiptId(null);
+                setReviewData(null);
+              }}
+              className={`inline-flex items-center space-x-1.5 text-xs font-semibold px-3 py-1.5 rounded-md transition ${
+                currentView === "analytics"
+                  ? "bg-slate-900 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>Analytics Dashboard</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setCurrentView("history");
+                setSelectedReceiptId(null);
+                setReviewData(null);
+              }}
+              className={`inline-flex items-center space-x-1.5 text-xs font-semibold px-3 py-1.5 rounded-md transition ${
+                currentView === "history"
+                  ? "bg-slate-900 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <ListFilter className="w-3.5 h-3.5" />
+              <span>Receipt Ledger</span>
+            </button>
+          </div>
 
           {/* User profile & isolation indicator */}
           <div className="hidden md:flex items-center space-x-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg text-xs">
@@ -120,9 +166,14 @@ function MainDashboard() {
 
       {/* Main Container */}
       <main className="flex-1 max-w-7xl mx-auto w-full p-4 md:p-6">
-        {currentView === "history" ? (
+        {currentView === "analytics" ? (
+          <AnalyticsDashboard
+            categories={categories}
+            onSelectReceipt={(id) => loadReceiptReview(id, "analytics")}
+          />
+        ) : currentView === "history" ? (
           <ReceiptHistory
-            onSelectReceipt={(id) => loadReceiptReview(id)}
+            onSelectReceipt={(id) => loadReceiptReview(id, "history")}
             categories={categories}
           />
         ) : (
@@ -136,11 +187,11 @@ function MainDashboard() {
               <div className="bg-white p-8 rounded-xl border border-slate-200 text-center space-y-3">
                 <p className="text-rose-600 font-semibold text-sm">{errorReview}</p>
                 <button
-                  onClick={handleBackToHistory}
+                  onClick={handleReturnFromReview}
                   className="inline-flex items-center space-x-1.5 text-xs text-slate-700 bg-slate-100 px-4 py-2 rounded-lg"
                 >
                   <ArrowLeft className="w-4 h-4" />
-                  <span>Return to Ledger</span>
+                  <span>Return</span>
                 </button>
               </div>
             ) : reviewData ? (
@@ -160,7 +211,7 @@ function MainDashboard() {
                     reviewData={reviewData}
                     categories={categories}
                     onRefresh={() => selectedReceiptId && loadReceiptReview(selectedReceiptId)}
-                    onBack={handleBackToHistory}
+                    onBack={handleReturnFromReview}
                   />
                 </div>
               </div>

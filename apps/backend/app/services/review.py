@@ -360,6 +360,7 @@ class ReviewService:
 
         # 6. Update receipt working values
         receipt.merchant_name = request.merchant_name
+        receipt.merchant_address = request.merchant_address
         receipt.total_amount = request.total
         receipt.subtotal = request.subtotal
         receipt.tax = request.tax

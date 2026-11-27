@@ -1,7 +1,8 @@
 """Extraction service orchestrating OCR evidence retrieval, AI extraction, validation, and persistence."""
 
-import logging
+from datetime import date
 from decimal import Decimal
+import logging
 from typing import Optional
 import uuid
 from sqlalchemy import select
@@ -155,6 +156,12 @@ class ExtractionService:
 
         # 7. Update Receipt status and top-level denormalized financial fields
         receipt.merchant_name = extracted_data.merchant.name
+        receipt.merchant_address = extracted_data.merchant.address
+        if extracted_data.transaction.date:
+            try:
+                receipt.transaction_date = date.fromisoformat(extracted_data.transaction.date)
+            except ValueError:
+                pass
         receipt.total_amount = extracted_data.financial.total
         receipt.subtotal = extracted_data.financial.subtotal
         receipt.tax = extracted_data.financial.tax
