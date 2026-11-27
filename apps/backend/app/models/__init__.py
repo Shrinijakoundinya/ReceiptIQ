@@ -9,6 +9,7 @@ from app.models.receipt import (
 )
 from app.models.ocr import OCRResultModel
 from app.models.extraction import ReceiptExtraction
+from app.models.review import ExpenseCategory, ReceiptCorrection, ReceiptAuditLog
 
 __all__ = [
     "Base",
@@ -20,4 +21,8 @@ __all__ = [
     "ProcessingStatus",
     "OCRResultModel",
     "ReceiptExtraction",
+    "ExpenseCategory",
+    "ReceiptCorrection",
+    "ReceiptAuditLog",
 ]
+

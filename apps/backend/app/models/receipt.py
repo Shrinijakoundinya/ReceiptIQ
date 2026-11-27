@@ -21,17 +21,21 @@ if TYPE_CHECKING:
     from app.models.user import User
     from app.models.ocr import OCRResultModel
     from app.models.extraction import ReceiptExtraction
+    from app.models.review import ExpenseCategory, ReceiptCorrection, ReceiptAuditLog
 
 
 class ProcessingStatus(str, enum.Enum):
-    """Lifecycle status states for receipt processing."""
+    """Lifecycle status states for receipt processing and review."""
 
     UPLOADED = "uploaded"
     QUEUED = "queued"
     PROCESSING = "processing"
     NEEDS_REVIEW = "needs_review"
     COMPLETED = "completed"
+    APPROVED = "approved"
+    REJECTED = "rejected"
     FAILED = "failed"
+
 
 
 class Receipt(Base):
@@ -66,11 +70,18 @@ class Receipt(Base):
     )
     confidence_score: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 4), nullable=True)
     category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
+    category_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("expense_categories.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     raw_ocr_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     validation_notes: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
 
     # Relationships
     user: Mapped["User"] = relationship("User", back_populates="receipts")
+    category_rel: Mapped[Optional["ExpenseCategory"]] = relationship("ExpenseCategory", back_populates="receipts")
     files: Mapped[List["ReceiptFile"]] = relationship(
         "ReceiptFile", back_populates="receipt", cascade="all, delete-orphan"
     )
@@ -85,6 +96,12 @@ class Receipt(Base):
     )
     extraction: Mapped[Optional["ReceiptExtraction"]] = relationship(
         "ReceiptExtraction", back_populates="receipt", uselist=False, cascade="all, delete-orphan"
+    )
+    corrections: Mapped[List["ReceiptCorrection"]] = relationship(
+        "ReceiptCorrection", back_populates="receipt", cascade="all, delete-orphan"
+    )
+    audit_logs: Mapped[List["ReceiptAuditLog"]] = relationship(
+        "ReceiptAuditLog", back_populates="receipt", cascade="all, delete-orphan"
     )
 
 

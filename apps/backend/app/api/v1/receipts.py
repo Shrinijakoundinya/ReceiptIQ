@@ -2,6 +2,7 @@ import uuid
 from decimal import Decimal
 from typing import List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -10,15 +11,18 @@ from app.core.database import get_db
 from app.core.exceptions import (
     FileTooLargeError,
     FileValidationError,
+    ProcessingError,
     ReceiptIQException,
     ResourceNotFoundError,
     UnsupportedMediaTypeError,
 )
 from app.models import (
+    ExpenseCategory,
     OCRResultModel,
     ProcessingJob,
     ProcessingStatus,
     Receipt,
+    ReceiptAuditLog,
     ReceiptFile,
     User,
 )
@@ -33,7 +37,17 @@ from app.schemas.receipt import (
     ReceiptResponse,
     ReceiptUploadResponse,
 )
+from app.schemas.review import (
+    ApprovalRequest,
+    AuditLogResponse,
+    ReceiptCorrectionRequest,
+    ReceiptCorrectionResponse,
+    ReceiptReviewSummary,
+    RejectionRequest,
+)
+from app.services.duplicates import DuplicateCandidate, DuplicateDetectionService
 from app.services.extraction import ExtractionService
+from app.services.review import ReviewService
 from app.services.storage import storage_service
 
 router = APIRouter(prefix="/receipts", tags=["Receipts"])
@@ -101,6 +115,7 @@ async def upload_receipt(
             mime_type=upload_meta.mime_type,
             file_size_bytes=upload_meta.file_size_bytes,
             file_hash_sha256=upload_meta.file_hash_sha256,
+            perceptual_hash=upload_meta.perceptual_hash,
         )
         db.add(receipt_file)
 
@@ -143,21 +158,33 @@ async def upload_receipt(
 @router.get(
     "",
     response_model=ReceiptListResponse,
-    summary="List receipts with pagination",
+    summary="List receipts with pagination, status, and search filters",
 )
 async def list_receipts(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     status_filter: Optional[ProcessingStatus] = Query(None, alias="status"),
+    search: Optional[str] = Query(None, description="Search by merchant name"),
+    category: Optional[str] = Query(None, description="Filter by category slug or name"),
     db: AsyncSession = Depends(get_db),
 ) -> ReceiptListResponse:
-    """Retrieve paginated receipt summaries."""
+    """Retrieve paginated receipt summaries with multi-field filtering."""
     query = select(Receipt).options(selectinload(Receipt.files))
     count_query = select(func.count(Receipt.id))
 
     if status_filter:
         query = query.where(Receipt.status == status_filter)
         count_query = count_query.where(Receipt.status == status_filter)
+
+    if search:
+        search_pattern = f"%{search.strip()}%"
+        query = query.where(Receipt.merchant_name.ilike(search_pattern))
+        count_query = count_query.where(Receipt.merchant_name.ilike(search_pattern))
+
+    if category:
+        cat_pattern = f"%{category.strip()}%"
+        query = query.where(Receipt.category.ilike(cat_pattern))
+        count_query = count_query.where(Receipt.category.ilike(cat_pattern))
 
     query = query.order_by(Receipt.created_at.desc()).limit(limit).offset(offset)
 
@@ -405,4 +432,180 @@ async def get_receipt_validation(
     """Retrieve validation status, arithmetic consistency, and discrepancy analysis."""
     service = ExtractionService(db)
     return await service.get_validation(receipt_id)
+
+
+@router.get(
+    "/{receipt_id}/file",
+    summary="Download or stream original uploaded receipt image/PDF",
+)
+async def get_receipt_file(
+    receipt_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Serves the raw receipt document with verified Content-Type for browser preview."""
+    stmt = (
+        select(Receipt)
+        .where(Receipt.id == receipt_id)
+        .options(selectinload(Receipt.files))
+    )
+    receipt = (await db.execute(stmt)).scalar_one_or_none()
+    if not receipt or not receipt.files:
+        raise HTTPException(status_code=404, detail="Receipt file not found")
+
+    file_record = receipt.files[0]
+    content = storage_service.read_file(file_record.storage_path)
+
+    return Response(
+        content=content,
+        media_type=file_record.mime_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{file_record.original_filename}"',
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
+
+
+@router.get(
+    "/{receipt_id}/review",
+    response_model=ReceiptReviewSummary,
+    summary="Get full human review dashboard payload",
+)
+async def get_receipt_review(
+    receipt_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ReceiptReviewSummary:
+    """Consolidated review interface data: physical file, extracted/corrected values, validation, and audit trail."""
+    service = ReviewService(db)
+    return await service.get_review_summary(receipt_id)
+
+
+@router.put(
+    "/{receipt_id}/correct",
+    response_model=ReceiptCorrectionResponse,
+    summary="Submit field-level corrections and rerun validation",
+)
+async def correct_receipt_fields(
+    receipt_id: uuid.UUID,
+    request: ReceiptCorrectionRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ReceiptCorrectionResponse:
+    """Applies user field corrections, generates audit records, and refreshes arithmetic validation."""
+    await ensure_dev_user(db)
+    service = ReviewService(db)
+    return await service.apply_corrections(receipt_id, DEV_USER_ID, request)
+
+
+@router.post(
+    "/{receipt_id}/approve",
+    response_model=ReceiptResponse,
+    summary="Approve receipt and transition status to approved",
+)
+async def approve_receipt(
+    receipt_id: uuid.UUID,
+    request: Optional[ApprovalRequest] = None,
+    db: AsyncSession = Depends(get_db),
+) -> ReceiptResponse:
+    """Marks receipt approved. Blocked if critical arithmetic discrepancies remain unresolved."""
+    await ensure_dev_user(db)
+    service = ReviewService(db)
+    receipt = await service.approve_receipt(receipt_id, DEV_USER_ID, request.notes if request else None)
+    return ReceiptResponse.model_validate(receipt)
+
+
+@router.post(
+    "/{receipt_id}/reject",
+    response_model=ReceiptResponse,
+    summary="Reject receipt with reason and audit log",
+)
+async def reject_receipt(
+    receipt_id: uuid.UUID,
+    request: RejectionRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ReceiptResponse:
+    """Marks receipt rejected with recorded reason."""
+    await ensure_dev_user(db)
+    service = ReviewService(db)
+    receipt = await service.reject_receipt(receipt_id, DEV_USER_ID, request.reason, request.notes)
+    return ReceiptResponse.model_validate(receipt)
+
+
+@router.get(
+    "/{receipt_id}/audit-trail",
+    response_model=List[AuditLogResponse],
+    summary="Retrieve immutable audit trail for a receipt",
+)
+async def get_receipt_audit_trail(
+    receipt_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> List[AuditLogResponse]:
+    """Retrieve chronological audit trail recording all user corrections and state changes."""
+    stmt = (
+        select(ReceiptAuditLog)
+        .where(ReceiptAuditLog.receipt_id == receipt_id)
+        .order_by(ReceiptAuditLog.created_at.desc())
+    )
+    logs = (await db.execute(stmt)).scalars().all()
+    return [AuditLogResponse.model_validate(a) for a in logs]
+
+
+@router.get(
+    "/{receipt_id}/duplicates",
+    response_model=List[DuplicateCandidate],
+    summary="Check for duplicate candidates via SHA-256 and perceptual matching",
+)
+async def get_receipt_duplicates(
+    receipt_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> List[DuplicateCandidate]:
+    """Scans for potential duplicate receipt candidates."""
+    service = DuplicateDetectionService(db)
+    return await service.find_duplicates(receipt_id)
+
+
+@router.patch(
+    "/{receipt_id}/category",
+    response_model=ReceiptResponse,
+    summary="Assign or update expense category for a receipt",
+)
+async def set_receipt_category(
+    receipt_id: uuid.UUID,
+    category_slug: str = Query(..., description="Target category slug (e.g. 'groceries', 'utilities')"),
+    db: AsyncSession = Depends(get_db),
+) -> ReceiptResponse:
+    """Assigns an expense category to a receipt and records an audit log entry."""
+    await ensure_dev_user(db)
+    stmt = (
+        select(Receipt)
+        .where(Receipt.id == receipt_id)
+        .options(selectinload(Receipt.category_rel))
+    )
+    receipt = (await db.execute(stmt)).scalar_one_or_none()
+    if not receipt:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+
+    cat_stmt = select(ExpenseCategory).where(ExpenseCategory.slug == category_slug)
+    category = (await db.execute(cat_stmt)).scalar_one_or_none()
+    if not category:
+        raise HTTPException(status_code=400, detail=f"Category '{category_slug}' does not exist")
+
+    old_cat_name = receipt.category_rel.name if receipt.category_rel else None
+    receipt.category_id = category.id
+    receipt.category = category.name
+
+    db.add(
+        ReceiptAuditLog(
+            receipt_id=receipt.id,
+            user_id=DEV_USER_ID,
+            action="CATEGORY_CHANGED",
+            field_name="category",
+            old_value=old_cat_name,
+            new_value=category.name,
+            notes=f"Assigned category {category.name}",
+        )
+    )
+    await db.commit()
+    reload_stmt = select(Receipt).where(Receipt.id == receipt_id).options(selectinload(Receipt.files))
+    reloaded_receipt = (await db.execute(reload_stmt)).scalar_one()
+    return ReceiptResponse.model_validate(reloaded_receipt)
+
 

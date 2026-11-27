@@ -38,6 +38,7 @@ class ValidatedUpload(BaseModel):
     mime_type: str
     file_size_bytes: int
     file_hash_sha256: str
+    perceptual_hash: Optional[str] = None
     width: Optional[int] = None
     height: Optional[int] = None
     page_count: int = 1
@@ -151,6 +152,12 @@ class StorageService:
         sha256_hash = hashlib.sha256(content).hexdigest()
         sanitized_original = self.sanitize_client_filename(original_filename)
 
+        # Compute perceptual hash for images to support duplicate detection
+        phash = None
+        if mime_type in ("image/jpeg", "image/png"):
+            from app.services.duplicates import compute_dhash
+            phash = compute_dhash(content)
+
         ext = MIME_EXTENSIONS[mime_type]
         unique_file_name = f"{uuid.uuid4().hex}{ext}"
 
@@ -167,6 +174,7 @@ class StorageService:
             mime_type=mime_type,
             file_size_bytes=len(content),
             file_hash_sha256=sha256_hash,
+            perceptual_hash=phash,
             width=width,
             height=height,
             page_count=page_count,

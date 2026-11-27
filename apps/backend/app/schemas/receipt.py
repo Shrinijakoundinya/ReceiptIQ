@@ -38,6 +38,7 @@ class ReceiptResponse(BaseModel):
     total_amount: Optional[Decimal] = None
     confidence_score: Optional[Decimal] = None
     category: Optional[str] = None
+    category_id: Optional[uuid.UUID] = None
     raw_ocr_text: Optional[str] = None
     files: List[ReceiptFileResponse] = []
     created_at: datetime

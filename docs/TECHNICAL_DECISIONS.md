@@ -36,3 +36,16 @@
 - **Decision:** Separate raw OCR output (`ocr_results`) from structured extraction models (`receipt_extractions`). Enforce a unique 1-to-1 relationship on `receipt_id` with idempotent upsert semantics so that re-processing updates the single authoritative record rather than corrupting state.
 - **Consequences:** Clean relational boundary, immutable historical OCR evidence, and auditability.
 
+## ADR 007: Versioned Human Corrections and Immutable Audit Trail
+- **Status:** Accepted (Phase 4)
+- **Context:** Financial audits require full transparency into human overrides of automated extractions. Silently updating values removes traceability and invalidates compliance.
+- **Decision:** Model human edits as versioned `ReceiptCorrection` records and generate immutable `ReceiptAuditLog` entries for every changed field (recording `field_name`, `old_value`, `new_value`, user, and timestamp). Automated approvals are strictly blocked if unresolved arithmetic discrepancies remain.
+- **Consequences:** Enterprise-grade compliance, non-repudiation, and historical reproducibility of human reviews.
+
+## ADR 008: Multi-Vector Non-Destructive Duplicate Detection
+- **Status:** Accepted (Phase 4)
+- **Context:** Duplicate receipts can be uploaded as identical file bytes, re-scanned/recompressed images, or distinct manual uploads for the same transaction.
+- **Decision:** Implement a three-tier candidate detection pipeline combining exact SHA-256 byte hashing, 64-bit difference perceptual hashing (dHash), and metadata matching (merchant, date, and monetary amount). Candidate matches are presented as warnings during review without destructive automated deletion.
+- **Consequences:** Prevents double-expense reimbursement while preserving user autonomy to confirm or dismiss potential matches.
+
+
