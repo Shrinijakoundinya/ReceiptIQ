@@ -1,0 +1,63 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: receiptiq-db
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-receiptiq}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-receiptiq_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-receiptiq_db}
+    ports:
+      - "${POSTGRES_PORT:-5435}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-receiptiq} -d ${POSTGRES_DB:-receiptiq_db}"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+      start_period: 3s
+
+  backend:
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+    container_name: receiptiq-backend
+    restart: always
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DEBUG: ${DEBUG:-true}
+      HOST: 0.0.0.0
+      PORT: 8000
+      POSTGRES_SERVER: db
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-receiptiq}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-receiptiq_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-receiptiq_db}
+    ports:
+      - "8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/v1/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  frontend:
+    build:
+      context: ./apps/frontend
+      dockerfile: Dockerfile
+    container_name: receiptiq-frontend
+    restart: always
+    ports:
+      - "5173:5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+    name: receiptiq_postgres_data
