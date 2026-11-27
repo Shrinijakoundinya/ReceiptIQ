@@ -1,5 +1,6 @@
-from typing import List, Union
-from pydantic import AnyHttpUrl, computed_field
+from pathlib import Path
+from typing import List
+from pydantic import computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,10 +27,22 @@ class Settings(BaseSettings):
 
     # Database connection parameters
     POSTGRES_SERVER: str = "localhost"
-    POSTGRES_PORT: int = 5432
+    POSTGRES_PORT: int = 5435
     POSTGRES_USER: str = "receiptiq"
     POSTGRES_PASSWORD: str = "receiptiq_secret"
     POSTGRES_DB: str = "receiptiq_db"
+
+    # Storage parameters
+    STORAGE_DIR: str = "storage/receipts"
+    MAX_UPLOAD_SIZE_BYTES: int = 15 * 1024 * 1024  # 15 MB
+    MAX_IMAGE_DIMENSION: int = 10000               # 10k x 10k px max
+    MAX_PDF_PAGES: int = 10                        # Bounded PDF processing
+
+    # OCR parameters
+    OCR_ENGINE: str = "auto"                       # "auto", "tesseract", "mock"
+    TESSERACT_CMD: str = "tesseract"
+    DEFAULT_OCR_LANGUAGE: str = "eng"
+    DEFAULT_OCR_PSM: int = 6                       # Assume uniform single block of text
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -48,6 +61,14 @@ class Settings(BaseSettings):
             f"postgresql+psycopg2://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@"
             f"{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
         )
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def STORAGE_PATH(self) -> Path:
+        """Absolute or resolved Path to storage directory."""
+        path = Path(self.STORAGE_DIR)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
 
     model_config = SettingsConfigDict(
         env_file=".env",

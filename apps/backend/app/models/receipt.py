@@ -19,6 +19,7 @@ from app.models.base import Base
 
 if TYPE_CHECKING:
     from app.models.user import User
+    from app.models.ocr import OCRResultModel
 
 
 class ProcessingStatus(str, enum.Enum):
@@ -57,7 +58,7 @@ class Receipt(Base):
     total_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
 
     status: Mapped[ProcessingStatus] = mapped_column(
-        Enum(ProcessingStatus, name="processing_status_enum"),
+        Enum(ProcessingStatus, name="processing_status_enum", values_callable=lambda obj: [e.value for e in obj]),
         default=ProcessingStatus.UPLOADED,
         nullable=False,
         index=True,
@@ -77,6 +78,9 @@ class Receipt(Base):
     )
     jobs: Mapped[List["ProcessingJob"]] = relationship(
         "ProcessingJob", back_populates="receipt", cascade="all, delete-orphan"
+    )
+    ocr_result: Mapped[Optional["OCRResultModel"]] = relationship(
+        "OCRResultModel", back_populates="receipt", uselist=False, cascade="all, delete-orphan"
     )
 
 
@@ -133,7 +137,7 @@ class ProcessingJob(Base):
         index=True,
     )
     status: Mapped[ProcessingStatus] = mapped_column(
-        Enum(ProcessingStatus, name="processing_status_enum"),
+        Enum(ProcessingStatus, name="processing_status_enum", values_callable=lambda obj: [e.value for e in obj]),
         default=ProcessingStatus.QUEUED,
         nullable=False,
     )

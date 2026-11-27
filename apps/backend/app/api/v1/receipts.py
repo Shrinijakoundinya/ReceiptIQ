@@ -1,0 +1,359 @@
+import uuid
+from decimal import Decimal
+from typing import List, Optional
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.database import get_db
+from app.core.exceptions import (
+    FileTooLargeError,
+    FileValidationError,
+    ReceiptIQException,
+    ResourceNotFoundError,
+    UnsupportedMediaTypeError,
+)
+from app.models import (
+    OCRResultModel,
+    ProcessingJob,
+    ProcessingStatus,
+    Receipt,
+    ReceiptFile,
+    User,
+)
+from app.ocr.base import OCRWordBox
+from app.ocr.factory import get_ocr_engine
+from app.processors.image import preprocessor
+from app.schemas.receipt import (
+    ReceiptListResponse,
+    ReceiptOCRResponse,
+    ReceiptProcessResponse,
+    ReceiptResponse,
+    ReceiptUploadResponse,
+)
+from app.services.storage import storage_service
+
+router = APIRouter(prefix="/receipts", tags=["Receipts"])
+
+# Dedicated development tenant ID until Auth module in Phase 5
+DEV_USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+
+async def ensure_dev_user(db: AsyncSession) -> User:
+    """Ensure a baseline tenant user exists in the local development environment."""
+    result = await db.execute(select(User).where(User.id == DEV_USER_ID))
+    user = result.scalar_one_or_none()
+    if not user:
+        user = User(
+            id=DEV_USER_ID,
+            email="dev@receiptiq.local",
+            hashed_password="development_dummy_hash",
+            full_name="ReceiptIQ Dev User",
+            is_active=True,
+            is_superuser=True,
+        )
+        db.add(user)
+        await db.flush()
+    return user
+
+
+@router.post(
+    "/upload",
+    response_model=ReceiptUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Securely upload a receipt file (JPEG, PNG, PDF)",
+)
+async def upload_receipt(
+    file: UploadFile = File(..., description="Receipt document image or PDF"),
+    db: AsyncSession = Depends(get_db),
+) -> ReceiptUploadResponse:
+    """Accepts, validates, hashes, and persists receipt document with security guarantees."""
+    try:
+        content = await file.read()
+        await ensure_dev_user(db)
+
+        receipt_id = uuid.uuid4()
+
+        # Execute security and integrity verification
+        upload_meta = storage_service.save_file(
+            receipt_id=receipt_id,
+            content=content,
+            original_filename=file.filename,
+        )
+
+        receipt = Receipt(
+            id=receipt_id,
+            user_id=DEV_USER_ID,
+            status=ProcessingStatus.UPLOADED,
+            currency="USD",
+        )
+        db.add(receipt)
+        await db.flush()
+
+        receipt_file = ReceiptFile(
+            id=uuid.uuid4(),
+            receipt_id=receipt.id,
+            storage_path=upload_meta.storage_path,
+            original_filename=upload_meta.original_filename,
+            mime_type=upload_meta.mime_type,
+            file_size_bytes=upload_meta.file_size_bytes,
+            file_hash_sha256=upload_meta.file_hash_sha256,
+        )
+        db.add(receipt_file)
+
+        # Log initial ingestion lifecycle job
+        job = ProcessingJob(
+            id=uuid.uuid4(),
+            receipt_id=receipt.id,
+            status=ProcessingStatus.UPLOADED,
+            metadata_json={
+                "action": "upload",
+                "width": upload_meta.width,
+                "height": upload_meta.height,
+                "page_count": upload_meta.page_count,
+            },
+        )
+        db.add(job)
+        await db.commit()
+
+        return ReceiptUploadResponse(
+            receipt_id=receipt.id,
+            file_id=receipt_file.id,
+            status=receipt.status,
+            original_filename=upload_meta.original_filename,
+            mime_type=upload_meta.mime_type,
+            file_size_bytes=upload_meta.file_size_bytes,
+            file_hash_sha256=upload_meta.file_hash_sha256,
+        )
+
+    except (FileTooLargeError, UnsupportedMediaTypeError, FileValidationError) as err:
+        await db.rollback()
+        raise HTTPException(status_code=err.status_code, detail=err.message)
+    except Exception as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Upload processing failed: {exc}",
+        )
+
+
+@router.get(
+    "",
+    response_model=ReceiptListResponse,
+    summary="List receipts with pagination",
+)
+async def list_receipts(
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    status_filter: Optional[ProcessingStatus] = Query(None, alias="status"),
+    db: AsyncSession = Depends(get_db),
+) -> ReceiptListResponse:
+    """Retrieve paginated receipt summaries."""
+    query = select(Receipt).options(selectinload(Receipt.files))
+    count_query = select(func.count(Receipt.id))
+
+    if status_filter:
+        query = query.where(Receipt.status == status_filter)
+        count_query = count_query.where(Receipt.status == status_filter)
+
+    query = query.order_by(Receipt.created_at.desc()).limit(limit).offset(offset)
+
+    total_res = await db.execute(count_query)
+    total = total_res.scalar_one()
+
+    results = await db.execute(query)
+    receipts = results.scalars().all()
+
+    return ReceiptListResponse(
+        items=[ReceiptResponse.model_validate(r) for r in receipts],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/{receipt_id}",
+    response_model=ReceiptResponse,
+    summary="Retrieve receipt details by ID",
+)
+async def get_receipt(
+    receipt_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ReceiptResponse:
+    """Fetch complete metadata for an individual receipt."""
+    stmt = (
+        select(Receipt)
+        .options(selectinload(Receipt.files))
+        .where(Receipt.id == receipt_id)
+    )
+    result = await db.execute(stmt)
+    receipt = result.scalar_one_or_none()
+
+    if not receipt:
+        raise HTTPException(status_code=404, detail="Receipt not found.")
+
+    return ReceiptResponse.model_validate(receipt)
+
+
+@router.post(
+    "/{receipt_id}/process",
+    response_model=ReceiptProcessResponse,
+    summary="Execute image preprocessing and OCR extraction",
+)
+async def process_receipt(
+    receipt_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ReceiptProcessResponse:
+    """Execute the modular OpenCV preprocessor and Tesseract OCR engine."""
+    stmt = (
+        select(Receipt)
+        .options(selectinload(Receipt.files), selectinload(Receipt.ocr_result))
+        .where(Receipt.id == receipt_id)
+    )
+    res = await db.execute(stmt)
+    receipt = res.scalar_one_or_none()
+
+    if not receipt:
+        raise HTTPException(status_code=404, detail="Receipt not found.")
+
+    if not receipt.files:
+        raise HTTPException(status_code=400, detail="Receipt has no associated document files.")
+
+    primary_file = receipt.files[0]
+    file_bytes = storage_service.read_file(primary_file.storage_path)
+
+    # Transition status to PROCESSING
+    receipt.status = ProcessingStatus.PROCESSING
+    await db.flush()
+
+    try:
+        # Step 1: Preprocess Image
+        processed_img, processed_bytes, prep_meta = preprocessor.process(
+            file_bytes, mime_type=primary_file.mime_type
+        )
+
+        # Step 2: Run OCR Engine
+        ocr_engine = get_ocr_engine()
+        ocr_res = ocr_engine.extract(processed_img)
+
+        # Step 3: Persist OCR Results in Database
+        words_data = [w.model_dump() for w in ocr_res.words]
+
+        if receipt.ocr_result:
+            ocr_record = receipt.ocr_result
+            ocr_record.engine_name = ocr_res.engine_name
+            ocr_record.language = ocr_res.language
+            ocr_record.word_count = ocr_res.word_count
+            ocr_record.average_confidence = Decimal(str(ocr_res.average_confidence))
+            ocr_record.duration_ms = ocr_res.duration_ms + prep_meta.duration_ms
+            ocr_record.full_text = ocr_res.full_text
+            ocr_record.words_json = words_data
+            ocr_record.metadata_json = {
+                "preprocessing": prep_meta.model_dump(),
+                "engine_metadata": ocr_res.metadata,
+            }
+        else:
+            ocr_record = OCRResultModel(
+                id=uuid.uuid4(),
+                receipt_id=receipt.id,
+                engine_name=ocr_res.engine_name,
+                language=ocr_res.language,
+                word_count=ocr_res.word_count,
+                average_confidence=Decimal(str(ocr_res.average_confidence)),
+                duration_ms=ocr_res.duration_ms + prep_meta.duration_ms,
+                full_text=ocr_res.full_text,
+                words_json=words_data,
+                metadata_json={
+                    "preprocessing": prep_meta.model_dump(),
+                    "engine_metadata": ocr_res.metadata,
+                },
+            )
+            db.add(ocr_record)
+
+        # Update core receipt entity
+        receipt.raw_ocr_text = ocr_res.full_text
+        receipt.confidence_score = Decimal(str(round(ocr_res.average_confidence / 100.0, 4)))
+
+        # Route status: if average confidence is weak or no words found, mark for review
+        if ocr_res.word_count == 0 or ocr_res.average_confidence < 50.0:
+            receipt.status = ProcessingStatus.NEEDS_REVIEW
+        else:
+            receipt.status = ProcessingStatus.COMPLETED
+
+        total_duration = ocr_res.duration_ms + prep_meta.duration_ms
+
+        job = ProcessingJob(
+            id=uuid.uuid4(),
+            receipt_id=receipt.id,
+            status=receipt.status,
+            duration_ms=total_duration,
+            metadata_json={
+                "action": "ocr_process",
+                "word_count": ocr_res.word_count,
+                "average_confidence": ocr_res.average_confidence,
+                "preprocessing_ms": prep_meta.duration_ms,
+                "ocr_ms": ocr_res.duration_ms,
+            },
+        )
+        db.add(job)
+        await db.commit()
+
+        return ReceiptProcessResponse(
+            receipt_id=receipt.id,
+            status=receipt.status,
+            ocr_engine=ocr_res.engine_name,
+            word_count=ocr_res.word_count,
+            average_confidence=ocr_res.average_confidence,
+            duration_ms=total_duration,
+        )
+
+    except Exception as exc:
+        receipt.status = ProcessingStatus.FAILED
+        failed_job = ProcessingJob(
+            id=uuid.uuid4(),
+            receipt_id=receipt.id,
+            status=ProcessingStatus.FAILED,
+            error_message=str(exc),
+        )
+        db.add(failed_job)
+        await db.commit()
+        raise HTTPException(
+            status_code=500, detail=f"OCR processing failed: {exc}"
+        )
+
+
+@router.get(
+    "/{receipt_id}/ocr",
+    response_model=ReceiptOCRResponse,
+    summary="Get structured OCR text and word bounding boxes",
+)
+async def get_receipt_ocr(
+    receipt_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ReceiptOCRResponse:
+    """Retrieve full text, individual word coordinates, and confidence values."""
+    stmt = select(OCRResultModel).where(OCRResultModel.receipt_id == receipt_id)
+    res = await db.execute(stmt)
+    ocr_result = res.scalar_one_or_none()
+
+    if not ocr_result:
+        raise HTTPException(
+            status_code=404,
+            detail="OCR output has not yet been generated for this receipt. Call POST /process first.",
+        )
+
+    words = [OCRWordBox.model_validate(w) for w in ocr_result.words_json]
+
+    return ReceiptOCRResponse(
+        receipt_id=ocr_result.receipt_id,
+        engine_name=ocr_result.engine_name,
+        language=ocr_result.language,
+        word_count=ocr_result.word_count,
+        average_confidence=float(ocr_result.average_confidence),
+        duration_ms=ocr_result.duration_ms,
+        full_text=ocr_result.full_text,
+        words=words,
+        metadata=ocr_result.metadata_json or {},
+    )

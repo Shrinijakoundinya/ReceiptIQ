@@ -56,3 +56,9 @@ Thumbs.db
 # Database & Docker storage
 postgres_data/
 *.sqlite3
+
+# Local File Storage
+storage/
+apps/backend/storage/receipts/*
+!apps/backend/storage/receipts/.gitkeep
+
